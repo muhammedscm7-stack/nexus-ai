@@ -4,10 +4,12 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: python -m web.server
+    startCommand: python -u -m web.server
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
+      - key: PYTHONUNBUFFERED
+        value: "1"
       - key: NEXUS_HOST
         value: 0.0.0.0
       - key: NEXUS_NO_BROWSER

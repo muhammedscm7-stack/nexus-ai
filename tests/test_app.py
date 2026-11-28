@@ -589,6 +589,13 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("loyal pet", reply)
         self.assertNotIn("tell me what to make", reply.lower())
 
+    def test_identity_question_is_answered_without_the_model(self) -> None:
+        from core.local_model import builtin_reply
+
+        reply = builtin_reply([{"role": "user", "content": "what do you do?"}], allow_cloud=False)
+        self.assertIn("I answer questions", reply)
+        self.assertNotIn("could not answer", reply.lower())
+
 
 class InterfaceTests(unittest.TestCase):
     def test_logo_rows_align(self) -> None:

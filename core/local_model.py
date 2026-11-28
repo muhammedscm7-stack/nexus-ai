@@ -122,6 +122,9 @@ def builtin_reply(messages: list[dict], allow_cloud: bool = True) -> str:
             "Hello. I'm NEXUS. "
             "Ask me a question, or ask me to build a game, an app, or a page."
         )
+    about = _about_nexus(user)
+    if about:
+        return about
     concept = _concept_answer(user)
     if concept:
         return concept
@@ -179,6 +182,16 @@ def _computer_answer(text: str) -> str | None:
 def _is_greeting(text: str) -> bool:
     lowered = re.sub(r"[^a-z\s]", "", text.lower()).strip()
     return lowered in {"hi", "hello", "hey", "hi nexus", "hello nexus", "hey nexus", "good morning", "good afternoon", "good evening"}
+
+
+def _about_nexus(text: str) -> str | None:
+    lowered = re.sub(r"[^a-z\s]", "", text.lower()).strip()
+    if not re.search(r"\b(what do you do|what can you do|who are you|what are you|how can you help)\b", lowered):
+        return None
+    return (
+        "I answer questions. You can ask about a topic, schoolwork, writing, translation, or code. "
+        "I can also do math, or make a game, an app, an ad, or a page."
+    )
 
 
 def _percent_answer(text: str) -> str | None:
@@ -294,6 +307,7 @@ def _cloud_answer(messages: list[dict]) -> str | None:
 
     key = get_api_key({"provider": "groq"})
     if not key:
+        print("NEXUS answer: language model is not configured", flush=True)
         return None
     turns: list[dict[str, str]] = []
     for message in messages:
@@ -319,13 +333,18 @@ def _cloud_answer(messages: list[dict]) -> str | None:
                 "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
                 "temperature": 0.4,
                 "max_tokens": 900,
+                "reasoning_effort": "none",
             },
             timeout=45.0,
         )
         response.raise_for_status()
         message = response.json()["choices"][0]["message"]
         text = str(message.get("content") or "").strip()
-    except Exception:
+        if not text:
+            text = str(message.get("reasoning") or "").strip()
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "")
+        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
         return None
     return text or None
 

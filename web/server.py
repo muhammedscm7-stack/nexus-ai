@@ -495,9 +495,9 @@ def serve(host: str | None = None, port: int | None = None, open_browser: bool =
     httpd.daemon_threads = True
     httpd.app = app  # type: ignore[attr-defined]
     shown_host = "127.0.0.1" if chosen_host in {"0.0.0.0", "::"} else chosen_host
-    print(f"NEXUS AI is open at http://{shown_host}:{bound}")
-    print("Sign in with the owner account. The password is in data/sign-in.txt")
-    print("Close this window to stop the server.")
+    print(f"NEXUS AI is open at http://{shown_host}:{bound}", flush=True)
+    print("Sign in with the owner account. The password is in data/sign-in.txt", flush=True)
+    print("Close this window to stop the server.", flush=True)
     if open_browser and os.environ.get("NEXUS_NO_BROWSER") != "1":
         webbrowser.open(f"http://{shown_host}:{bound}")
     return httpd
