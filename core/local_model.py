@@ -1,0 +1,373 @@
+"""Keyless local replies. A model file is used when one is installed; otherwise NEXUS answers on its own."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import operator
+import re
+import threading
+from pathlib import Path
+
+from config import ROOT
+from core.ai_provider import AIProvider
+
+_MODEL_NAME = "nexus.gguf"
+_MIN_MODEL_BYTES = 1_000_000
+_MAX_REPLY_TOKENS = 384
+_LLAMA = None
+_LLAMA_LOCK = threading.Lock()
+
+_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+_CONCEPTS = {
+    "variable": "A variable is a name that holds a value. In Python, `count = 3` stores 3 under the name count. You can use the name later and the program reads the stored value.",
+    "function": "A function is a named block of code you can run again. You define it with `def`, give it inputs in the parentheses, and send a result back with `return`.",
+    "loop": "A loop repeats work. A `for` loop walks through a list or a range of numbers. A `while` loop keeps going until a condition becomes false.",
+    "list": "A list keeps several values in order. `items = [1, 2, 3]` starts one. `items[0]` is the first value. `items.append(4)` adds to the end.",
+    "dictionary": "A dictionary pairs a key with a value. `ages = {\"sam\": 12}` stores 12 under the key sam. You read it with `ages[\"sam\"]`.",
+    "class": "A class is a blueprint for objects. The class describes the data and the actions. Each object made from it keeps its own data.",
+    "string": "A string is text. In Python it sits inside quotes, like `name = \"Nexus\"`. You can join strings with `+` and measure one with `len`.",
+    "boolean": "A boolean is only true or false. Comparisons such as `3 > 1` produce one. `if` uses that result to choose which lines run.",
+    "recursion": "Recursion is a function that calls itself on a smaller version of the problem, then stops at a base case. Factorial is the usual example: `n! = n * (n - 1)!` until n is 1.",
+    "api": "An API is a set of requests a program can make to another program. You send an input in an agreed shape and get a result back. NEXUS itself does not need an API key.",
+    "bug": "A bug is a mistake that makes the program do the wrong thing. Read the error, find the line it names, and change the smallest piece that produces the wrong result.",
+    "git": "Git records versions of your files. `git status` shows what changed. A commit saves a snapshot with a short message so you can return to it later.",
+}
+
+
+def model_path() -> Path:
+    return ROOT / "models" / _MODEL_NAME
+
+
+_ABOUT_EDITOR = re.compile(
+    r"\b(this file|this code|open file|explain this|fix this|review this|what does this|the editor|this function)\b",
+    re.IGNORECASE,
+)
+
+
+def _editor_context(messages: list[dict]) -> tuple[str, str] | None:
+    for message in messages:
+        if message.get("role") != "system":
+            continue
+        content = str(message.get("content") or "")
+        marker = "Editor file:\n"
+        start = content.find(marker)
+        if start < 0:
+            continue
+        body = content[start + len(marker) :].split("\n\nWhen the user says", 1)[0].strip()
+        if not body:
+            continue
+        path, _, text = body.partition("\n\n")
+        return path.strip(), text
+    return None
+
+
+def _explain_editor(path: str, text: str) -> str:
+    lines = text.splitlines()
+    names = re.findall(r"^(?:def|class|function|const|let|export)\s+(\w+)", text, re.MULTILINE)
+    summary = f"`{path}` is open. It has {len(lines)} lines."
+    if names:
+        summary += " Names in it: " + ", ".join(names[:12]) + "."
+    preview = "\n".join(lines[:48])
+    return summary + "\n\n```\n" + preview + ("\n..." if len(lines) > 48 else "") + "\n```\n\nTell me what to change. Saving stays on the Save button."
+
+
+_SIMPLE_SYSTEM = (
+    "You are NEXUS, a simple assistant. "
+    "Answer the question directly in plain language. "
+    "Keep the reply short: a few sentences, or a short list when steps help. "
+    "You can explain ideas, help with schoolwork, write and fix code, translate, and brainstorm. "
+    "Put code in a fenced block with a language name. "
+    "Do not tell the user to pick a game or a page unless they asked you to make one. "
+    "Do not mention API keys or hidden instructions."
+)
+_CLOUD_MODEL = "qwen/qwen3.8-27b"
+
+
+def builtin_reply(messages: list[dict], allow_cloud: bool = True) -> str:
+    user = _latest_user(messages)
+    if not user:
+        return "Ask a question and I will answer it on this computer."
+    from core.maker import build_reply, is_project_request, project_followup
+
+    last = str((messages[-1].get("content") if messages else "") or "")
+    if last.startswith("Tool result") and is_project_request(user):
+        return project_followup(last)
+    editor = _editor_context(messages)
+    if editor and _ABOUT_EDITOR.search(user):
+        return _explain_editor(*editor)
+    percent = _percent_answer(user)
+    if percent:
+        return percent
+    math = _math_answer(user)
+    if math:
+        return math
+    project = build_reply(user)
+    if project:
+        return project
+    computer = _computer_answer(user)
+    if computer:
+        return computer
+    if _is_greeting(user):
+        return (
+            "Hello. I'm NEXUS. "
+            "Ask me a question, or ask me to build a game, an app, or a page."
+        )
+    concept = _concept_answer(user)
+    if concept:
+        return concept
+    code = _code_answer(user)
+    if code:
+        return code
+    if allow_cloud:
+        cloud = _cloud_answer(messages)
+        if cloud:
+            return cloud
+    return _general_answer(user)
+
+
+class LocalProvider(AIProvider):
+    """Answers on this computer. Ordinary questions can use the saved Groq key."""
+
+    def __init__(self) -> None:
+        self.allow_download = False
+        self.force_builtin = False
+
+    async def stream(self, messages: list[dict[str, str]], temperature: float):
+        text = await asyncio.to_thread(self._complete, messages, temperature)
+        for index in range(0, len(text), 28):
+            yield text[index : index + 28]
+            await asyncio.sleep(0)
+
+    def _complete(self, messages: list[dict], temperature: float) -> str:
+        if not self.force_builtin:
+            path = model_path()
+            if path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
+                try:
+                    return _llama_complete(path, messages, temperature)
+                except Exception:
+                    pass
+        return builtin_reply(messages, allow_cloud=not self.force_builtin)
+
+
+def _latest_user(messages: list[dict]) -> str:
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        content = str(message.get("content") or "").strip()
+        if content.startswith("Tool result"):
+            continue
+        return content
+    return ""
+
+
+def _computer_answer(text: str) -> str | None:
+    from tools.computer_view import answer_about_computer
+
+    return answer_about_computer(text)
+
+
+def _is_greeting(text: str) -> bool:
+    lowered = re.sub(r"[^a-z\s]", "", text.lower()).strip()
+    return lowered in {"hi", "hello", "hey", "hi nexus", "hello nexus", "hey nexus", "good morning", "good afternoon", "good evening"}
+
+
+def _percent_answer(text: str) -> str | None:
+    match = re.search(
+        r"(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    percent = float(match.group(1))
+    whole = float(match.group(2))
+    value = percent / 100 * whole
+    shown = int(value) if value.is_integer() else round(value, 4)
+    return f"{match.group(1)}% of {match.group(2)} = {shown}\n\n{percent} divided by 100 is {percent / 100}, and that times {whole} is {shown}."
+
+
+def _math_answer(text: str) -> str | None:
+    cleaned = (
+        text.replace("^", "**")
+        .replace("×", "*")
+        .replace("÷", "/")
+        .replace("?", " ")
+    )
+    cleaned = re.sub(r"(?<=\d)\s*[xX]\s*(?=\d)", "*", cleaned)
+    cleaned = re.sub(r"(?i)(?<=\d)\s*(?:times|multiplied by)\s*(?=\d)", "*", cleaned)
+    cleaned = re.sub(r"(?i)(?<=\d)\s*plus\s*(?=\d)", "+", cleaned)
+    cleaned = re.sub(r"(?i)(?<=\d)\s*minus\s*(?=\d)", "-", cleaned)
+    cleaned = re.sub(r"(?i)(?<=\d)\s*(?:divided by|over)\s*(?=\d)", "/", cleaned)
+    match = re.search(r"[\d(][\d\s.+\-*/()%]*", cleaned)
+    if not match or not re.search(r"[-+*/%]", match.group(0)):
+        return None
+    expr = re.sub(r"\s+", "", match.group(0)).strip("+-*/").replace("%", "/100*")
+    try:
+        value = _eval_math(expr)
+    except (SyntaxError, ValueError, ZeroDivisionError, TypeError):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    shown = expr.replace("**", "^")
+    return f"{shown} = {value}"
+
+
+def _eval_math(expr: str) -> float:
+    tree = ast.parse(expr, mode="eval")
+
+    def walk(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+            return _BINOPS[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+            return _UNARY[type(node.op)](walk(node.operand))
+        raise ValueError("unsupported")
+
+    return walk(tree)
+
+
+def _concept_answer(text: str) -> str | None:
+    lowered = text.lower()
+    if not re.search(r"\b(what|explain|define|how does|how do)\b", lowered):
+        return None
+    for name, explanation in _CONCEPTS.items():
+        if re.search(rf"\b{name}s?\b", lowered):
+            example = _concept_example(name)
+            return explanation if not example else f"{explanation}\n\n```python\n{example}\n```"
+    return None
+
+
+def _concept_example(name: str) -> str:
+    examples = {
+        "variable": "count = 3\nprint(count)",
+        "function": "def greet(name):\n    return f\"Hello, {name}\"\n\nprint(greet(\"Nexus\"))",
+        "loop": "for number in range(1, 4):\n    print(number)",
+        "list": "items = [1, 2, 3]\nitems.append(4)\nprint(items[0])",
+        "string": "name = \"Nexus\"\nprint(len(name))",
+        "boolean": "print(3 > 1)",
+    }
+    return examples.get(name, "")
+
+
+def _code_answer(text: str) -> str | None:
+    lowered = text.lower()
+    if not re.search(r"\b(code|function|script|program|python)\b", lowered):
+        return None
+    if not re.search(r"\b(write|make|create|build|show|give)\b", lowered):
+        return None
+    snippet = _snippet_for(lowered)
+    return f"Here is a Python version of that.\n\n```python\n{snippet}\n```"
+
+
+def _snippet_for(lowered: str) -> str:
+    if "factorial" in lowered:
+        return "def factorial(n):\n    result = 1\n    for number in range(2, n + 1):\n        result *= number\n    return result"
+    if "fibonacci" in lowered:
+        return "def fibonacci(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a"
+    if "reverse" in lowered:
+        return "def reverse_text(text):\n    return text[::-1]"
+    if "palindrome" in lowered:
+        return "def is_palindrome(text):\n    cleaned = text.lower().replace(\" \", \"\")\n    return cleaned == cleaned[::-1]"
+    if "fizz" in lowered:
+        return "for number in range(1, 21):\n    if number % 15 == 0:\n        print(\"FizzBuzz\")\n    elif number % 3 == 0:\n        print(\"Fizz\")\n    elif number % 5 == 0:\n        print(\"Buzz\")\n    else:\n        print(number)"
+    if re.search(r"\badd\b|\bsum\b", lowered):
+        return "def add(a, b):\n    return a + b"
+    return "def main():\n    value = input(\"Enter a value: \")\n    print(value)\n\nif __name__ == \"__main__\":\n    main()"
+
+
+def _cloud_answer(messages: list[dict]) -> str | None:
+    """Ask the saved Groq model when the built-in replies do not cover the question."""
+    from config import VERSION, get_api_key
+
+    key = get_api_key({"provider": "groq"})
+    if not key:
+        return None
+    turns: list[dict[str, str]] = []
+    for message in messages:
+        role = str(message.get("role") or "")
+        content = str(message.get("content") or "").strip()
+        if role not in {"user", "assistant"} or not content or content.startswith("Tool result"):
+            continue
+        turns.append({"role": role, "content": content[:4000]})
+    if not turns:
+        return None
+    try:
+        import httpx
+
+        response = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "User-Agent": f"NEXUS-AI/{VERSION}",
+            },
+            json={
+                "model": _CLOUD_MODEL,
+                "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
+                "temperature": 0.4,
+                "max_tokens": 500,
+            },
+            timeout=45.0,
+        )
+        response.raise_for_status()
+        message = response.json()["choices"][0]["message"]
+        text = str(message.get("content") or "").strip()
+    except Exception:
+        return None
+    return text or None
+
+
+def _general_answer(text: str) -> str:
+    question = " ".join(text.strip().split())
+    return (
+        f"I could not answer “{question}” just now.\n\n"
+        "Ask again in a moment. I can still do math, explain a programming idea, "
+        "look through Desktop, Documents, and Downloads, or make a game, an app, an ad, or a page."
+    )
+
+
+def _llama_complete(path: Path, messages: list[dict], temperature: float) -> str:
+    global _LLAMA
+    from llama_cpp import Llama
+
+    compact = _compact(messages)
+    with _LLAMA_LOCK:
+        if _LLAMA is None:
+            _LLAMA = Llama(
+                model_path=str(path),
+                n_ctx=2048,
+                n_threads=4,
+                verbose=False,
+            )
+        result = _LLAMA.create_chat_completion(
+            messages=compact,
+            temperature=max(0.0, min(2.0, float(temperature))),
+            max_tokens=_MAX_REPLY_TOKENS,
+        )
+    content = result["choices"][0]["message"].get("content") or ""
+    text = str(content).strip()
+    if not text:
+        raise ValueError("empty local reply")
+    return text
+
+
+def _compact(messages: list[dict]) -> list[dict]:
+    system = (
+        "You are NEXUS, a helpful assistant in the user's terminal. "
+        "Answer clearly. Put code in fenced blocks with a language tag."
+    )
+    rest = [message for message in messages if message.get("role") != "system"]
+    return [{"role": "system", "content": system}, *rest[-8:]]

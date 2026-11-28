@@ -1,0 +1,13 @@
+{
+  "name": "nexus-ai",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install --prefix client",
+    "dev": "concurrently -n server,client -c blue,magenta \"node scripts/run-server.mjs\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "start": "node scripts/run-server.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
