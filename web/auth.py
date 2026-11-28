@@ -13,6 +13,7 @@ from database.database import Database
 
 OWNER_EMAIL = "owner@nexus.local"
 OWNER_NAME = "Owner"
+OWNER_PASSWORD = "Owner@123"
 _ITERATIONS = 200_000
 
 
@@ -79,7 +80,7 @@ def read_token(token: str) -> int | None:
 def ensure_owner(db: Database) -> None:
     import os
 
-    chosen = os.environ.get("NEXUS_OWNER_PASSWORD", "").replace("\n", "").replace("\r", "").strip()
+    chosen = os.environ.get("NEXUS_OWNER_PASSWORD", "").replace("\n", "").replace("\r", "").strip() or OWNER_PASSWORD
     existing = db.find_account_by_email(OWNER_EMAIL)
     if existing is not None:
         if chosen and not verify_password(chosen, str(existing["password_hash"])):
