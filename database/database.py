@@ -255,6 +255,14 @@ class Database:
         return int(cursor.lastrowid)
 
     @_locked
+    def update_account_password(self, account_id: int, password_hash: str) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET password_hash = ? WHERE id = ?",
+            (password_hash, account_id),
+        )
+        self.conn.commit()
+
+    @_locked
     def find_account_by_email(self, email: str) -> dict | None:
         row = self.conn.execute(
             "SELECT id, email, name, password_hash, created_at FROM accounts WHERE email = ?",

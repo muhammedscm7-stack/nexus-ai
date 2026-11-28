@@ -77,15 +77,29 @@ def read_token(token: str) -> int | None:
 
 
 def ensure_owner(db: Database) -> None:
-    if db.count_accounts() > 0:
+    import os
+
+    chosen = os.environ.get("NEXUS_OWNER_PASSWORD", "").replace("\n", "").replace("\r", "").strip()
+    existing = db.find_account_by_email(OWNER_EMAIL)
+    if existing is not None:
+        if chosen and not verify_password(chosen, str(existing["password_hash"])):
+            db.update_account_password(int(existing["id"]), hash_password(chosen))
+            _write_sign_in(chosen)
         return
-    password = secrets.token_urlsafe(9)
+    password = chosen or secrets.token_urlsafe(9)
     db.create_account(OWNER_EMAIL, OWNER_NAME, hash_password(password))
+    _write_sign_in(password)
+    print(f"Sign in as {OWNER_EMAIL}")
+    if chosen:
+        print("The password comes from the host settings.")
+    else:
+        print(f"Password: {password}")
+        print(f"The password is also in {data_dir() / 'sign-in.txt'}")
+
+
+def _write_sign_in(password: str) -> None:
     note = data_dir() / "sign-in.txt"
     note.write_text(
         f"email={OWNER_EMAIL}\npassword={password}\n",
         encoding="utf-8",
     )
-    print(f"Sign in as {OWNER_EMAIL}")
-    print(f"Password: {password}")
-    print(f"The password is also in {note}")
