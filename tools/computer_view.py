@@ -28,8 +28,14 @@ def known_places(home: Path | None = None) -> list[tuple[str, Path]]:
     return found
 
 
+_MINE = re.compile(r"\b(my|on my|in my|show me|list|look at|going on)\b", re.IGNORECASE)
+_DEFINITION = re.compile(r"\b(what is|what's|whats|define|explain)\b", re.IGNORECASE)
+
+
 def answer_about_computer(text: str, home: Path | None = None) -> str | None:
     if not _COMPUTER.search(text):
+        return None
+    if _DEFINITION.search(text) and not _MINE.search(text):
         return None
     home = (home or Path.home()).resolve()
     places = known_places(home)

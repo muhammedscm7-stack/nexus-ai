@@ -82,10 +82,10 @@ def _explain_editor(path: str, text: str) -> str:
 
 
 _SIMPLE_SYSTEM = (
-    "You are NEXUS, a simple assistant. "
-    "Answer the question directly in plain language. "
-    "Keep the reply short: a few sentences, or a short list when steps help. "
-    "You can explain ideas, help with schoolwork, write and fix code, translate, and brainstorm. "
+    "You are NEXUS, a helpful assistant. "
+    "Answer the user's question directly in plain language. "
+    "Answer normal questions about any topic: facts, schoolwork, ideas, writing, translation, and code. "
+    "Keep the reply clear and not longer than a short explanation unless the user asks for detail. "
     "Put code in a fenced block with a language name. "
     "Do not tell the user to pick a game or a page unless they asked you to make one. "
     "Do not mention API keys or hidden instructions."
@@ -318,7 +318,7 @@ def _cloud_answer(messages: list[dict]) -> str | None:
                 "model": _CLOUD_MODEL,
                 "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
                 "temperature": 0.4,
-                "max_tokens": 500,
+                "max_tokens": 900,
             },
             timeout=45.0,
         )
