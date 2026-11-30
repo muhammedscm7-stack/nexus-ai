@@ -225,19 +225,22 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{safe}</title>
 <style>
-  :root {{ color-scheme: dark; --accent: {accent}; }}
+  :root {{ color-scheme: dark; --accent: {accent}; --ink: #f5f7fb; --muted: #93a4b8; --line: rgba(255,255,255,.1); }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; min-height: 100vh; font-family: "Segoe UI", sans-serif; background: #0c141c; color: #e8f4f8; }}
-  header {{ display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 16px 20px; border-bottom: 1px solid rgba(126,196,220,.16); }}
-  h1 {{ margin: 0; font-size: 22px; }}
-  p {{ color: #8eacbc; }}
+  body {{ margin: 0; min-height: 100vh; font-family: "Segoe UI Variable", "Avenir Next", "Segoe UI", sans-serif; color: var(--ink); background: radial-gradient(900px 420px at 8% -10%, color-mix(in srgb, var(--accent) 32%, transparent), transparent 60%), radial-gradient(720px 380px at 100% 0%, rgba(124,92,255,.22), transparent 55%), #090d14; }}
+  header {{ position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 18px 22px; background: rgba(9,13,20,.72); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }}
+  h1 {{ margin: 0; font-size: 28px; letter-spacing: -.04em; }}
+  h2, h3 {{ letter-spacing: -.04em; }}
+  p {{ color: var(--muted); }}
   button, input, textarea {{ font: inherit; }}
-  button {{ background: var(--accent); color: #042028; border: 0; border-radius: 10px; padding: 10px 14px; font-weight: 700; cursor: pointer; }}
-  input, textarea {{ width: 100%; padding: 12px; border-radius: 12px; border: 1px solid rgba(126,196,220,.2); background: #0a1520; color: #e8f4f8; }}
-  main {{ padding: 20px; max-width: 880px; margin: 0 auto; }}
-  canvas {{ display: block; width: min(100%, 480px); background: #101b26; border-radius: 16px; border: 1px solid rgba(126,196,220,.16); }}
-  .row {{ display: flex; gap: 8px; flex-wrap: wrap; }}
-  .card {{ background: #122232; border: 1px solid rgba(126,196,220,.16); border-radius: 16px; padding: 14px; margin-top: 10px; }}
+  button {{ background: var(--accent); color: #071016; border: 0; border-radius: 999px; padding: 11px 16px; font-weight: 700; cursor: pointer; box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 28%, transparent); }}
+  button:hover {{ transform: translateY(-1px); }}
+  input, textarea {{ width: 100%; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--ink); }}
+  main {{ padding: 28px 20px 48px; max-width: 920px; margin: 0 auto; }}
+  canvas {{ display: block; width: min(100%, 520px); margin: 8px auto 16px; background: #101826; border-radius: 24px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.35); }}
+  .row {{ display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }}
+  .card {{ background: rgba(16,24,36,.72); backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: 22px; padding: 18px; margin-top: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.2); }}
+  #score, #clock, #screen {{ font-size: 40px; font-weight: 750; letter-spacing: -.05em; color: var(--ink); }}
   {extra}
 </style>
 </head>
@@ -648,11 +651,14 @@ def _poster(title: str, request: str) -> tuple[str, str, str]:
     paragraphs = "\n".join(f"<p>{_esc(line)}</p>" for line in rest)
     body = f'<section class="poster"><p class="kicker">New</p><h2>{_esc(headline)}</h2>{paragraphs}</section>'
     extra = (
-        ".poster { min-height: 440px; display: grid; align-content: center; padding: 48px 36px; border-radius: 28px; "
-        "background: linear-gradient(165deg, #183246, #101820 58%); border-top: 8px solid var(--accent); } "
-        ".kicker { letter-spacing: .16em; text-transform: uppercase; color: var(--accent); font-weight: 700; } "
-        ".poster h2 { font-size: 56px; line-height: .95; margin: 0 0 16px; } "
-        ".poster p { font-size: 22px; color: #e8f4f8; margin: 8px 0; }"
+        ".poster { min-height: 560px; display: grid; align-content: end; gap: 8px; padding: 36px; border-radius: 32px; overflow: hidden; "
+        "background: radial-gradient(480px 260px at 88% 12%, color-mix(in srgb, var(--accent) 70%, white), transparent 62%), linear-gradient(165deg, #1b2636, #0b1018 68%); "
+        "border: 1px solid rgba(255,255,255,.12); box-shadow: 0 30px 80px rgba(0,0,0,.35); } "
+        ".kicker { width: fit-content; margin: 0; padding: 6px 12px; border-radius: 999px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-size: 12px; font-weight: 700; "
+        "background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); } "
+        ".poster h2 { font-size: clamp(48px, 8vw, 84px); line-height: .9; letter-spacing: -.06em; margin: 8px 0 4px; } "
+        ".poster p { font-size: 20px; color: #e8eef6; margin: 0; } "
+        ".poster p:last-child { margin-top: 18px; width: fit-content; padding: 12px 18px; border-radius: 999px; color: #071016; background: var(--accent); font-weight: 750; }"
     )
     return body, "", extra
 

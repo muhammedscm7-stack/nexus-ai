@@ -264,6 +264,8 @@ class SafetyTests(IsolatedCase):
         assert ad is not None
         self.assertIn("Hot, fresh", ad)
         self.assertIn("index.html", ad)
+        self.assertIn("backdrop-filter", ad)
+        self.assertIn("clamp(48px, 8vw, 84px)", ad)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
 
     def test_editor_lists_a_folder_and_explains_the_open_file(self) -> None:
