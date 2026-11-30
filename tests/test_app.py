@@ -650,6 +650,14 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("definition", thought)
         self.assertNotIn("loyal pet", thought)
 
+    def test_todo_list_is_not_treated_as_a_python_list(self) -> None:
+        from core.local_model import builtin_reply
+
+        ordinary = builtin_reply([{"role": "user", "content": "what is a todo list"}], allow_cloud=False)
+        self.assertNotIn("append", ordinary.lower())
+        programming = builtin_reply([{"role": "user", "content": "what is a list"}], allow_cloud=False)
+        self.assertIn("append", programming.lower())
+
     def test_identity_question_is_answered_without_the_model(self) -> None:
         from core.local_model import builtin_reply
 

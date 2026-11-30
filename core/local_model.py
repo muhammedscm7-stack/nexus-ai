@@ -270,14 +270,23 @@ def _eval_math(expr: str) -> float:
 
 
 def _concept_answer(text: str) -> str | None:
-    lowered = text.lower()
-    if not re.search(r"\b(what|explain|define|how does|how do)\b", lowered):
+    """Answer only a direct programming question, such as "what is a list"."""
+    lowered = re.sub(r"[^a-z\s]", "", text.lower())
+    lowered = re.sub(r"\s+", " ", lowered).strip()
+    match = re.match(
+        r"^(?:what is|whats|explain|define|how does|how do)(?: an?| the)? ([a-z]+?)(?: work| mean)?$",
+        lowered,
+    )
+    if not match:
         return None
-    for name, explanation in _CONCEPTS.items():
-        if re.search(rf"\b{name}s?\b", lowered):
-            example = _concept_example(name)
-            return explanation if not example else f"{explanation}\n\n```python\n{example}\n```"
-    return None
+    word = match.group(1)
+    if word.endswith("s") and word[:-1] in _CONCEPTS:
+        word = word[:-1]
+    explanation = _CONCEPTS.get(word)
+    if not explanation:
+        return None
+    example = _concept_example(word)
+    return explanation if not example else f"{explanation}\n\n```python\n{example}\n```"
 
 
 def _concept_example(name: str) -> str:
