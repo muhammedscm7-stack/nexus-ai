@@ -93,49 +93,59 @@ _SIMPLE_SYSTEM = (
 _CLOUD_MODEL = "qwen/qwen3.8-27b"
 
 
-def builtin_reply(messages: list[dict], allow_cloud: bool = True) -> str:
+def builtin_reply(messages: list[dict], allow_cloud: bool = True, think: bool = False) -> str:
+    answer, _thought = answer_question(messages, allow_cloud=allow_cloud, think=think)
+    return answer
+
+
+def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool = False) -> tuple[str, str]:
+    """Return the reply and, when thinking is on, a short note about how it was chosen."""
     user = _latest_user(messages)
     if not user:
-        return "Ask a question and I will answer it on this computer."
+        return "Ask a question and I will answer it on this computer.", _note(think, "The message was empty, so I'll ask for a question.")
     from core.maker import build_reply, is_project_request, project_followup
 
     last = str((messages[-1].get("content") if messages else "") or "")
     if last.startswith("Tool result") and is_project_request(user):
-        return project_followup(last)
+        return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
     editor = _editor_context(messages)
     if editor and _ABOUT_EDITOR.search(user):
-        return _explain_editor(*editor)
+        return _explain_editor(*editor), _note(think, "A file is open in the editor, so I'll describe that file.")
     percent = _percent_answer(user)
     if percent:
-        return percent
+        return percent, _note(think, "This is a percentage, so I'll turn it into a fraction and multiply.")
     math = _math_answer(user)
     if math:
-        return math
+        return math, _note(think, f"“{user.strip()}” is arithmetic, so I'll calculate it directly.")
     project = build_reply(user)
     if project:
-        return project
+        return project, _note(think, "This asks me to make something, so I'll prepare one file and ask before saving it.")
     computer = _computer_answer(user)
     if computer:
-        return computer
+        return computer, _note(think, "This is about folders on this computer, so I'll look at Desktop, Documents, and Downloads.")
     if _is_greeting(user):
         return (
             "Hello. I'm NEXUS. "
             "Ask me a question, or ask me to build a game, an app, or a page."
-        )
+        ), _note(think, "This is a greeting, so I'll say hello and say what I can do.")
     about = _about_nexus(user)
     if about:
-        return about
+        return about, _note(think, "This asks what I can do, so I'll list the kinds of questions I answer.")
     concept = _concept_answer(user)
     if concept:
-        return concept
+        return concept, _note(think, "This is a programming idea, so I'll explain it in plain language.")
     code = _code_answer(user)
     if code:
-        return code
+        return code, _note(think, "This asks for code, so I'll write a short Python version.")
     if allow_cloud:
-        cloud = _cloud_answer(messages)
+        cloud, thought = _cloud_answer(messages, think=think)
         if cloud:
-            return cloud
-    return _general_answer(user)
+            return cloud, thought if think else ""
+    return _general_answer(user), _note(think, "I could not get a model answer, so I'll say what I can still do.")
+
+
+def _note(think: bool, text: str) -> str:
+    return text if think else ""
 
 
 class LocalProvider(AIProvider):
@@ -144,6 +154,8 @@ class LocalProvider(AIProvider):
     def __init__(self) -> None:
         self.allow_download = False
         self.force_builtin = False
+        self.think = False
+        self.last_thought = ""
 
     async def stream(self, messages: list[dict[str, str]], temperature: float):
         text = await asyncio.to_thread(self._complete, messages, temperature)
@@ -152,14 +164,19 @@ class LocalProvider(AIProvider):
             await asyncio.sleep(0)
 
     def _complete(self, messages: list[dict], temperature: float) -> str:
+        self.last_thought = ""
         if not self.force_builtin:
             path = model_path()
             if path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
                 try:
+                    if self.think:
+                        self.last_thought = "A saved model on this computer is writing the answer."
                     return _llama_complete(path, messages, temperature)
                 except Exception:
-                    pass
-        return builtin_reply(messages, allow_cloud=not self.force_builtin)
+                    self.last_thought = ""
+        answer, thought = answer_question(messages, allow_cloud=not self.force_builtin, think=self.think)
+        self.last_thought = thought
+        return answer
 
 
 def _latest_user(messages: list[dict]) -> str:
@@ -301,14 +318,14 @@ def _snippet_for(lowered: str) -> str:
     return "def main():\n    value = input(\"Enter a value: \")\n    print(value)\n\nif __name__ == \"__main__\":\n    main()"
 
 
-def _cloud_answer(messages: list[dict]) -> str | None:
+def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
     """Ask the saved Groq model when the built-in replies do not cover the question."""
     from config import VERSION, get_api_key
 
     key = get_api_key({"provider": "groq"})
     if not key:
         print("NEXUS answer: language model is not configured", flush=True)
-        return None
+        return None, ""
     turns: list[dict[str, str]] = []
     for message in messages:
         role = str(message.get("role") or "")
@@ -317,10 +334,19 @@ def _cloud_answer(messages: list[dict]) -> str | None:
             continue
         turns.append({"role": role, "content": content[:4000]})
     if not turns:
-        return None
+        return None, ""
     try:
         import httpx
 
+        body = {
+            "model": _CLOUD_MODEL,
+            "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
+            "temperature": 0.4,
+            "max_tokens": 900,
+            "reasoning_effort": "low" if think else "none",
+        }
+        if think:
+            body["include_reasoning"] = True
         response = httpx.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={
@@ -328,25 +354,25 @@ def _cloud_answer(messages: list[dict]) -> str | None:
                 "Content-Type": "application/json",
                 "User-Agent": f"NEXUS-AI/{VERSION}",
             },
-            json={
-                "model": _CLOUD_MODEL,
-                "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
-                "temperature": 0.4,
-                "max_tokens": 900,
-                "reasoning_effort": "none",
-            },
+            json=body,
             timeout=45.0,
         )
         response.raise_for_status()
         message = response.json()["choices"][0]["message"]
         text = str(message.get("content") or "").strip()
+        reasoning = str(message.get("reasoning") or "").strip()[:2500]
         if not text:
-            text = str(message.get("reasoning") or "").strip()
+            text = reasoning
+            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
     except Exception as exc:
         status = getattr(getattr(exc, "response", None), "status_code", "")
         print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
-        return None
-    return text or None
+        return None, ""
+    if not text:
+        return None, ""
+    if think and not reasoning:
+        reasoning = "I asked the language model and used its reply."
+    return text, reasoning if think else ""
 
 
 def _general_answer(text: str) -> str:

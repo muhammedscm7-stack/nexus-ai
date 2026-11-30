@@ -46,6 +46,7 @@ class WebTurn:
         self.cv = threading.Condition()
         self.status = "idle"
         self.reply = ""
+        self.thinking = ""
         self.notices: list[dict[str, str]] = []
         self.outputs: list[dict[str, str]] = []
         self.pending: dict | None = None
@@ -56,6 +57,7 @@ class WebTurn:
     def reset(self) -> None:
         self.status = "running"
         self.reply = ""
+        self.thinking = ""
         self.notices = []
         self.outputs = []
         self.pending = None
@@ -68,6 +70,7 @@ class WebTurn:
             return {
                 "status": self.status,
                 "reply": self.reply,
+                "thinking": self.thinking,
                 "notices": list(self.notices),
                 "outputs": list(self.outputs),
                 "pending": dict(self.pending) if self.pending else None,
@@ -125,6 +128,11 @@ class WebUI:
     def set_text(self, text: str) -> None:
         with self.turn.cv:
             self.turn.reply = text
+            self.turn.cv.notify_all()
+
+    def set_thinking(self, text: str) -> None:
+        with self.turn.cv:
+            self.turn.thinking = text
             self.turn.cv.notify_all()
 
     def finish(self) -> None:
@@ -230,7 +238,7 @@ class WebApp:
             "turn": self.turn.snapshot(),
         }
 
-    def start_chat(self, message: str, context: str = "") -> dict:
+    def start_chat(self, message: str, context: str = "", think: bool = False) -> dict:
         text = message.strip()
         if not text:
             return {"error": "Type a message first."}
@@ -240,14 +248,14 @@ class WebApp:
             if self.turn.status in {"running", "confirm"}:
                 return self.state_payload() | {"error": "NEXUS is still answering."}
             self.turn.reset()
-            self._worker = threading.Thread(target=self._run_chat, args=(text, context), daemon=True)
+            self._worker = threading.Thread(target=self._run_chat, args=(text, context, think), daemon=True)
             self._worker.start()
         self.turn.wait_until_paused(45)
         return self.state_payload()
 
-    def _run_chat(self, text: str, context: str = "") -> None:
+    def _run_chat(self, text: str, context: str = "", think: bool = False) -> None:
         try:
-            self.assistant.respond(text, self.ui, context)
+            self.assistant.respond(text, self.ui, context, think)
         except ProviderError as exc:
             self._fail(str(exc), exc.hint)
             return
@@ -281,6 +289,7 @@ class WebApp:
             self.state.conversation = Conversation(self.db, session_id)
             self.turn.status = "idle"
             self.turn.reply = ""
+            self.turn.thinking = ""
             self.turn.notices = []
             self.turn.outputs = []
             self.turn.pending = None
@@ -343,7 +352,7 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                 context = ""
                 if file_info:
                     context = str(file_info.get("path") or "") + "\n\n" + str(file_info.get("content") or "")
-                self._send_json(app.start_chat(str(payload.get("message") or ""), context))
+                self._send_json(app.start_chat(str(payload.get("message") or ""), context, bool(payload.get("think"))))
                 return
             if path == "/api/file":
                 self._save_file(payload)

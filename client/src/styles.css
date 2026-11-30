@@ -189,13 +189,18 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; }
 .chatpane header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .chatpane header span { font-weight: 700; }
 .chatpane header em { color: var(--muted); font-style: normal; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chatpane header button { margin-left: auto; background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 10px; }
+.chatpane header button { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 10px; }
+.chatpane header button.think { margin-left: auto; }
+.chatpane header button.think.on { color: var(--accent); border-color: rgba(62, 200, 224, 0.7); }
 .chatpane .log { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .chatpane article { max-width: 100%; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: #10202e; white-space: pre-wrap; }
 .chatpane article.user { align-self: flex-end; background: #163244; border-color: rgba(62, 200, 224, 0.28); }
 .chatpane article span { display: block; font-size: 11px; letter-spacing: 0.08em; margin-bottom: 6px; color: var(--accent); }
 .chatpane article.user span { color: #f0c14d; }
 .chatpane article p { margin: 0; line-height: 1.45; }
+.chatpane .thought { margin: 0 0 8px; color: var(--muted); }
+.chatpane .thought summary { cursor: pointer; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.chatpane .thought p { margin-top: 6px; font-size: 13px; white-space: pre-wrap; }
 .chatpane .composer { display: flex; gap: 8px; padding: 12px; align-items: flex-end; }
 .chatpane .composer textarea { min-height: 64px; resize: vertical; background: #0a1520; }
 .modal { position: fixed; inset: 0; background: rgba(4, 10, 16, 0.62); display: grid; place-items: center; padding: 20px; }

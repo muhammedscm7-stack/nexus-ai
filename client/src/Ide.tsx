@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 type Turn = {
   status: string;
   reply: string;
+  thinking: string;
   notices: { kind: string; text: string }[];
   outputs: { title: string; text: string }[];
   pending: { title: string; detail: string; allow_all: boolean } | null;
@@ -23,6 +24,7 @@ type Tab = { path: string; name: string; content: string; saved: string };
 const emptyTurn: Turn = {
   status: "idle",
   reply: "",
+  thinking: "",
   notices: [],
   outputs: [],
   pending: null,
@@ -63,6 +65,10 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   const [state, setState] = useState<State | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [thinkingNow, setThinkingNow] = useState(false);
+  const [think, setThink] = useState(() => localStorage.getItem("nexus-think") === "1");
+  const [thoughts, setThoughts] = useState<Record<number, string>>({});
   const gutter = useRef<HTMLPreElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const tab = tabs.find((item) => item.path === active);
@@ -90,13 +96,28 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     setSavedNote("Saved");
   }
 
+  function rememberThought(data: State) {
+    const text = data.turn?.thinking || "";
+    if (!text) return;
+    setThinkingNow(false);
+    const rows = data.messages || [];
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      if (rows[index].role === "assistant") {
+        setThoughts((current) => ({ ...current, [index]: text }));
+        return;
+      }
+    }
+  }
+
   async function follow(data: State) {
     setState(data);
+    rememberThought(data);
     let turn = data.turn || emptyTurn;
     while (turn.status === "running") {
       await new Promise((resolve) => setTimeout(resolve, 300));
       const next = await (await api("/api/turn")).json();
       setState(next);
+      rememberThought(next);
       turn = next.turn || emptyTurn;
     }
     setBusy(turn.status === "confirm");
@@ -108,9 +129,16 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     if (!text || busy) return;
     setMessage("");
     setBusy(true);
-    const body: { message: string; file?: { path: string; content: string } } = { message: text };
+    setWaiting(true);
+    setThinkingNow(think);
+    const body: { message: string; think: boolean; file?: { path: string; content: string } } = { message: text, think };
     if (tab) body.file = { path: tab.path, content: tab.content.slice(0, 12000) };
-    await follow(await (await api("/api/chat", body)).json());
+    try {
+      await follow(await (await api("/api/chat", body)).json());
+    } finally {
+      setWaiting(false);
+      setThinkingNow(false);
+    }
   }
 
   async function choose(choice: string) {
@@ -125,7 +153,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [messages, turn.reply, turn.error, busy]);
+  }, [messages, turn.reply, turn.thinking, turn.error, busy, waiting, thoughts]);
 
   return (
     <div className={`ide panel-${panel}`}>
@@ -199,7 +227,27 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
         <header>
           <span>Chat</span>
           <em>{tab ? tab.name : "No file"}</em>
-          <button type="button" disabled={busy} onClick={async () => setState(await (await api("/api/new", {})).json())}>
+          <button
+            type="button"
+            className={think ? "think on" : "think"}
+            aria-pressed={think}
+            title="Show how NEXUS reaches the answer"
+            onClick={() => {
+              const next = !think;
+              setThink(next);
+              localStorage.setItem("nexus-think", next ? "1" : "0");
+            }}
+          >
+            Think
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setThoughts({});
+              setState(await (await api("/api/new", {})).json());
+            }}
+          >
             New
           </button>
         </header>
@@ -209,10 +257,24 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           ) : null}
           {messages.map((item, index) => (
             <article key={index} className={item.role}>
+              {item.role === "assistant" && thoughts[index] ? (
+                <details className="thought" open>
+                  <summary>Thinking</summary>
+                  <p>{thoughts[index]}</p>
+                </details>
+              ) : null}
               <span>{item.role === "user" ? "YOU" : "NEXUS"}</span>
               <p>{item.content}</p>
             </article>
           ))}
+          {thinkingNow ? (
+            <article className="assistant">
+              <details className="thought" open>
+                <summary>Thinking</summary>
+                <p>Thinking…</p>
+              </details>
+            </article>
+          ) : null}
           {turn.reply && messages.at(-1)?.content !== turn.reply ? (
             <article className="assistant">
               <span>NEXUS</span>

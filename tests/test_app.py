@@ -589,6 +589,61 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("loyal pet", reply)
         self.assertNotIn("tell me what to make", reply.lower())
 
+    def test_thinking_explains_a_calculation(self) -> None:
+        from core.local_model import answer_question
+
+        answer, thought = answer_question(
+            [{"role": "user", "content": "what is 5x12"}],
+            allow_cloud=False,
+            think=True,
+        )
+        self.assertIn("60", answer)
+        self.assertIn("arithmetic", thought)
+        plain, quiet = answer_question(
+            [{"role": "user", "content": "what is 5x12"}],
+            allow_cloud=False,
+            think=False,
+        )
+        self.assertIn("60", plain)
+        self.assertEqual(quiet, "")
+
+    def test_thinking_keeps_model_reasoning_separate(self) -> None:
+        import httpx
+
+        from core.local_model import answer_question
+
+        class Response:
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "A dog is a loyal pet.",
+                                "reasoning": "The question asks for a definition, so I'll define a dog briefly.",
+                            }
+                        }
+                    ]
+                }
+
+        def post(url, headers, json, timeout):  # noqa: A002
+            self.assertEqual(json["reasoning_effort"], "low")
+            self.assertTrue(json["include_reasoning"])
+            self.assertEqual(timeout, 45.0)
+            return Response()
+
+        previous = httpx.post
+        httpx.post = post
+        try:
+            answer, thought = answer_question([{"role": "user", "content": "what is a dog"}], think=True)
+        finally:
+            httpx.post = previous
+        self.assertIn("loyal pet", answer)
+        self.assertIn("definition", thought)
+        self.assertNotIn("loyal pet", thought)
+
     def test_identity_question_is_answered_without_the_model(self) -> None:
         from core.local_model import builtin_reply
 

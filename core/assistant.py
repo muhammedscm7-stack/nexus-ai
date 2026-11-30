@@ -182,8 +182,8 @@ class Assistant:
         self.memory = memory
         self.provider_factory = provider_factory or build_provider
 
-    def respond(self, user_text: str, ui: object, context: str = "") -> None:
-        asyncio.run(self._respond(user_text, ui, context))
+    def respond(self, user_text: str, ui: object, context: str = "", think: bool = False) -> None:
+        asyncio.run(self._respond(user_text, ui, context, think))
 
     def build_system_prompt(self, user_text: str, memory_note: str = "") -> str:
         settings = self.state.settings
@@ -215,7 +215,7 @@ class Assistant:
         ]
         return "\n\n".join(part for part in parts if part)
 
-    async def _respond(self, user_text: str, ui: object, context: str = "") -> None:
+    async def _respond(self, user_text: str, ui: object, context: str = "", think: bool = False) -> None:
         self.state.approve_all_writes = False
         settings = self.state.settings
         cleaned = redact(user_text)
@@ -235,6 +235,8 @@ class Assistant:
                 + "\n\nWhen the user says this file, this code, or here, they mean the editor file."
             )
         provider = self.provider_factory(settings)
+        if think:
+            setattr(provider, "think", True)
         temperature = float(settings.get("temperature", 0.7))
 
         for _ in range(MAX_TOOL_ROUNDS):
@@ -246,6 +248,11 @@ class Assistant:
                 ui.update_response(redact(visible_portion(raw)))  # type: ignore[attr-defined]
             visible, tool, error = extract_tool(raw)
             visible = redact(visible).strip()
+            thought = str(getattr(provider, "last_thought", "") or "").strip()
+            if thought:
+                set_thinking = getattr(ui, "set_thinking", None)
+                if set_thinking is not None:
+                    set_thinking(redact(thought))
             ui.set_text(visible)  # type: ignore[attr-defined]
             ui.finish()  # type: ignore[attr-defined]
             if visible:
