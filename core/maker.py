@@ -107,7 +107,7 @@ def build_reply(text: str, home: Path | None = None) -> str | None:
     else:
         path = _destination(title, home, ".html")
         content = _page(title, accent, kind, text)
-        how = "Allow the file, then double-click it to open it in your browser."
+        how = "Allow the file, then it opens in the browser below."
     if kind == "poster":
         intro = _blurb(title, cleaned) + "\n\n" + how
     else:
@@ -126,6 +126,9 @@ def project_followup(tool_text: str) -> str:
     path = match.group(1).strip()
     if path.lower().endswith(".py"):
         return f"The program is saved at:\n{path}\n\nRun that file with Python."
+    link = made_link(path)
+    if link:
+        return f"It's ready. Use it here:\n{link}"
     return f"It's ready. Open this file in your browser:\n{path}"
 
 
@@ -147,11 +150,39 @@ def _kind(text: str) -> str:
     return "board"
 
 
+def made_link(path: str) -> str | None:
+    """Turn a saved page path into the address the chat can open."""
+    from config import made_dir
+
+    try:
+        relative = Path(path).resolve().relative_to(made_dir().resolve())
+    except (ValueError, OSError):
+        return None
+    if not relative.parts:
+        return None
+    slug = relative.parts[0]
+    if not re.fullmatch(r"[a-z0-9-]+", slug):
+        return None
+    return f"/made/{slug}/"
+
+
 def _destination(title: str, home: Path | None, suffix: str) -> Path:
+    from config import made_dir
+
     home = home or Path.home()
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "nexus-project"
+    if suffix == ".html":
+        root = made_dir()
+        folder = root / slug
+        number = 2
+        while (folder / "index.html").exists():
+            folder = root / f"{slug}-{number}"
+            number += 1
+            if number > 30:
+                break
+        return folder / "index.html"
     places = dict(known_places(home))
     root = places.get("Desktop") or (home / "Desktop")
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "nexus-project"
     folder = root / "NEXUS" / slug
     number = 2
     while (folder / f"index{suffix}").exists() or (folder / f"app{suffix}").exists():

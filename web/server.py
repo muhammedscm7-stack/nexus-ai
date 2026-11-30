@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from config import database_path, load_settings, log_exception, provider_spec, redact, save_settings
+from config import database_path, load_settings, log_exception, made_dir, provider_spec, redact, save_settings
 from core.ai_provider import ProviderError
 from core.assistant import Assistant
 from core.conversation import Conversation, SessionState
@@ -335,6 +335,9 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
             if path.startswith("/api/"):
                 self._send_json({"error": "That resource was not found."}, status=404)
                 return
+            if path == "/made" or path.startswith("/made/"):
+                self._send_made(path)
+                return
             self._send_site(path)
 
         def do_POST(self) -> None:  # noqa: N802
@@ -417,6 +420,25 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                     "name": record["name"],
                 }
             )
+
+        def _send_made(self, path: str) -> None:
+            root = made_dir().resolve()
+            relative = path[len("/made") :].lstrip("/")
+            if not relative or relative.endswith("/"):
+                relative = f"{relative.rstrip('/')}/index.html" if relative else "index.html"
+            target = (root / relative).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError:
+                self.send_error(404)
+                return
+            if target.is_dir():
+                target = target / "index.html"
+            if not target.is_file() or target.suffix.lower() not in {".html", ".css", ".js", ".svg", ".png"}:
+                self.send_error(404)
+                return
+            content_type = _CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+            self._send_file(target, content_type)
 
         def _send_site(self, path: str) -> None:
             root = CLIENT_DIST if (CLIENT_DIST / "index.html").is_file() else STATIC_DIR

@@ -45,6 +45,30 @@ async function api(url: string, body?: unknown): Promise<Response> {
   });
 }
 
+function previewLink(content: string) {
+  const match = content.match(/\/made\/[a-z0-9-]+\/?/);
+  if (!match) return "";
+  return match[0].endsWith("/") ? match[0] : `${match[0]}/`;
+}
+
+function MessageBody({ content }: { content: string }) {
+  const preview = previewLink(content);
+  if (!preview) return <p>{content}</p>;
+  const [before, after] = content.split(preview);
+  return (
+    <>
+      <p>
+        {before}
+        <a href={preview} target="_blank" rel="noreferrer">
+          Open it
+        </a>
+        {after}
+      </p>
+      <iframe className="preview" title="Built by NEXUS" src={preview} sandbox="allow-scripts" />
+    </>
+  );
+}
+
 function fileKind(name: string) {
   const ext = name.split(".").pop()?.toLowerCase() || "";
   if (["py"].includes(ext)) return "py";
@@ -264,7 +288,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
                 </details>
               ) : null}
               <span>{item.role === "user" ? "YOU" : "NEXUS"}</span>
-              <p>{item.content}</p>
+              <MessageBody content={item.content} />
             </article>
           ))}
           {thinkingNow ? (
@@ -278,7 +302,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           {turn.reply && messages.at(-1)?.content !== turn.reply ? (
             <article className="assistant">
               <span>NEXUS</span>
-              <p>{turn.reply}</p>
+              <MessageBody content={turn.reply} />
             </article>
           ) : null}
           {turn.error ? <p className="error">{turn.hint ? `${turn.error} ${turn.hint}` : turn.error}</p> : null}

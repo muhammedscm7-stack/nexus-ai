@@ -52,6 +52,11 @@ def saved_dir() -> Path:
     return app_home() / "saved"
 
 
+def made_dir() -> Path:
+    """Pages NEXUS builds and serves in the browser."""
+    return app_home() / "made"
+
+
 def env_path() -> Path:
     override = os.environ.get("NEXUS_ENV_FILE", "").strip()
     if override:

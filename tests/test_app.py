@@ -228,8 +228,6 @@ class SafetyTests(IsolatedCase):
         from core.local_model import builtin_reply
         from core.maker import build_reply
 
-        desktop = self.home / "Desktop"
-        desktop.mkdir()
         reply = build_reply("can you build me a small 2d driving game", self.home)
         assert reply is not None
         visible, tool, error = extract_tool(reply)
@@ -241,7 +239,7 @@ class SafetyTests(IsolatedCase):
         self.assertIn("browser", visible.lower())
         assistant, ui, _provider = self.assistant([reply, "Opened."], write="yes")
         assistant.respond("can you build me a small 2d driving game", ui)
-        saved = list((desktop / "NEXUS").rglob("index.html"))
+        saved = list((self.home / "made").rglob("index.html"))
         self.assertEqual(len(saved), 1)
         self.assertIn("<canvas", saved[0].read_text(encoding="utf-8"))
         follow = builtin_reply(
@@ -252,7 +250,8 @@ class SafetyTests(IsolatedCase):
             ]
         )
         self.assertNotIn("<nexus_tool>", follow)
-        self.assertIn(str(saved[0]), follow)
+        self.assertIn("/made/", follow)
+        self.assertNotIn(str(saved[0]), follow)
         self.assertIsNone(build_reply("what is 2 + 2", self.home))
         misspelled = build_reply("can you bild a game?", self.home)
         assert misspelled is not None
@@ -728,6 +727,11 @@ class WebTests(unittest.TestCase):
                     html = page.read().decode("utf-8")
                 self.assertIn("NEXUS AI", html)
                 self.assertIn("does not ask for an API key", html)
+                poster = Path(tmp) / "made" / "poster"
+                poster.mkdir(parents=True)
+                (poster / "index.html").write_text("<h1>Fresh poster</h1>", encoding="utf-8")
+                with urllib.request.urlopen(base + "/made/poster/", timeout=10) as preview:
+                    self.assertIn("Fresh poster", preview.read().decode("utf-8"))
                 note = (Path(tmp) / "data" / "sign-in.txt").read_text(encoding="utf-8")
                 password = next(
                     line.split("=", 1)[1].strip()
