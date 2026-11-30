@@ -199,11 +199,12 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; }
 .chatpane article.user span { color: #f0c14d; }
 .chatpane article p { margin: 0; line-height: 1.45; }
 .chatpane article a { color: var(--accent); }
-.chatpane iframe.preview { width: 100%; height: 460px; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.chatpane iframe.preview { width: 100%; height: 220px; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .chatpane .thought { margin: 0 0 8px; color: var(--muted); }
 .chatpane .thought summary { cursor: pointer; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
 .chatpane .thought p { margin-top: 6px; font-size: 13px; white-space: pre-wrap; }
 .chatpane .composer { display: flex; gap: 8px; padding: 12px; align-items: flex-end; }
+.chatpane .wait-note { margin: 0; padding: 0 12px 10px; color: var(--muted); font-size: 12px; }
 .chatpane .composer textarea { min-height: 64px; resize: vertical; background: #0a1520; }
 .modal { position: fixed; inset: 0; background: rgba(4, 10, 16, 0.62); display: grid; place-items: center; padding: 20px; }
 .modal div { width: min(560px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4); }

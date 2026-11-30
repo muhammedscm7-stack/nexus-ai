@@ -159,6 +159,8 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     if (tab) body.file = { path: tab.path, content: tab.content.slice(0, 12000) };
     try {
       await follow(await (await api("/api/chat", body)).json());
+    } catch {
+      setBusy(false);
     } finally {
       setWaiting(false);
       setThinkingNow(false);
@@ -323,6 +325,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
             Send
           </button>
         </form>
+        {busy && !turn.pending ? <p className="wait-note">NEXUS is answering. Send turns back on when it finishes.</p> : null}
       </section>
       {turn.pending ? (
         <div className="modal">
