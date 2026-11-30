@@ -46,7 +46,8 @@ _NOUN = re.compile(
     re.IGNORECASE,
 )
 _KINDS = (
-    ("poster", re.compile(r"\b(ads?|advertisements?|adverts?|flyers?|posters?|commercials?|banners?|menus?)\b", re.IGNORECASE)),
+    ("ad", re.compile(r"\b(ads?|advertisements?|adverts?|commercials?|banners?)\b", re.IGNORECASE)),
+    ("poster", re.compile(r"\b(flyers?|posters?|menus?)\b", re.IGNORECASE)),
     ("driving", re.compile(r"driv|racing|race car|\bcar\b|\broad\b", re.IGNORECASE)),
     ("snake", re.compile(r"snake", re.IGNORECASE)),
     ("platform", re.compile(r"platform|jumper|\bjump\b|mario", re.IGNORECASE)),
@@ -110,6 +111,8 @@ def build_reply(text: str, home: Path | None = None) -> str | None:
         how = "Allow the file, then it opens in the browser below."
     if kind == "poster":
         intro = _blurb(title, cleaned) + "\n\n" + how
+    elif kind == "ad":
+        intro = f"I'll make this ad: {title}. {how}"
     else:
         intro = f"I'll build this: {title}. {how}"
     payload = {"name": "write_file", "arguments": {"path": str(path), "content": content}}
@@ -213,6 +216,7 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
         "chat": _chat,
         "site": _site,
         "poster": _poster,
+        "ad": _ad,
         "arcade": _arcade,
         "board": _board,
     }
@@ -659,6 +663,34 @@ def _poster(title: str, request: str) -> tuple[str, str, str]:
         ".poster h2 { font-size: clamp(48px, 8vw, 84px); line-height: .9; letter-spacing: -.06em; margin: 8px 0 4px; } "
         ".poster p { font-size: 20px; color: #e8eef6; margin: 0; } "
         ".poster p:last-child { margin-top: 18px; width: fit-content; padding: 12px 18px; border-radius: 999px; color: #071016; background: var(--accent); font-weight: 750; }"
+    )
+    return body, "", extra
+
+
+def _ad(title: str, request: str) -> tuple[str, str, str]:
+    lines = [line for line in _blurb(title, request).split("\n") if line.strip()]
+    headline, *rest = lines or [title]
+    cta = rest[-1] if rest else "Learn more"
+    copy = rest[:-1]
+    paragraphs = "\n".join(f"<p>{_esc(line)}</p>" for line in copy)
+    body = (
+        f'<section class="ad"><div class="ad-visual" aria-hidden="true"></div>'
+        f'<div class="ad-copy"><p class="kicker">Sponsored</p><h2>{_esc(headline)}</h2>'
+        f"{paragraphs}<button type=\"button\">{_esc(cta)}</button></div></section>"
+    )
+    extra = (
+        ".ad { display: grid; grid-template-columns: 1.15fr .85fr; min-height: 340px; border-radius: 28px; overflow: hidden; "
+        "border: 1px solid rgba(255,255,255,.12); background: #101722; box-shadow: 0 24px 60px rgba(0,0,0,.35); } "
+        ".ad-visual { background: radial-gradient(280px 180px at 30% 30%, color-mix(in srgb, var(--accent) 75%, white), transparent 70%), "
+        "linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, #1b2636), #0c121b 72%); } "
+        ".ad-copy { display: grid; align-content: center; gap: 10px; padding: 28px; } "
+        ".ad .kicker { width: fit-content; margin: 0; padding: 6px 12px; border-radius: 999px; letter-spacing: .14em; text-transform: uppercase; "
+        "color: var(--accent); font-size: 12px; font-weight: 700; background: color-mix(in srgb, var(--accent) 16%, transparent); "
+        "border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); } "
+        ".ad h2 { font-size: clamp(32px, 5vw, 52px); line-height: .95; letter-spacing: -.05em; margin: 0; } "
+        ".ad p { margin: 0; color: #e8eef6; font-size: 16px; } "
+        ".ad button { justify-self: start; margin-top: 8px; } "
+        "@media (max-width: 700px) { .ad { grid-template-columns: 1fr; } .ad-visual { min-height: 150px; } }"
     )
     return body, "", extra
 
