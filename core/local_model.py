@@ -100,6 +100,15 @@ def builtin_reply(messages: list[dict], allow_cloud: bool = True, think: bool = 
 
 def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool = False) -> tuple[str, str]:
     """Return the reply and, when thinking is on, a short note about how it was chosen."""
+    if _PHOTO_MARK.search(_current_user_content(messages)):
+        if allow_cloud:
+            cloud, thought = _cloud_answer(messages, think=think)
+            if cloud:
+                return cloud, thought if think else ""
+        return (
+            "I could not read that picture just now. Ask again in a moment.",
+            _note(think, "A picture was attached, so I'll read the picture instead of using a built-in reply."),
+        )
     user = _latest_user(messages)
     if not user:
         return "Ask a question and I will answer it on this computer.", _note(think, "The message was empty, so I'll ask for a question.")
@@ -165,7 +174,7 @@ class LocalProvider(AIProvider):
 
     def _complete(self, messages: list[dict], temperature: float) -> str:
         self.last_thought = ""
-        if not self.force_builtin:
+        if not self.force_builtin and not _latest_photo(messages):
             path = model_path()
             if path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
                 try:
@@ -179,7 +188,26 @@ class LocalProvider(AIProvider):
         return answer
 
 
-def _latest_user(messages: list[dict]) -> str:
+_PHOTO_MARK = re.compile(
+    r"\[\[nexus-photo:(data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+)\]\]"
+)
+_PHOTO_VALUE = re.compile(r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
+_MAX_PHOTO_CHARS = 350_000
+_PHOTO_PROMPT = "Look at this picture and help me understand it."
+
+
+def attach_photo(text: str, image: str) -> str:
+    """Keep one compressed picture with the question that asked about it."""
+    picture = "".join(str(image or "").split())
+    question = " ".join(str(text or "").split())
+    if not _PHOTO_VALUE.match(picture) or len(picture) > _MAX_PHOTO_CHARS:
+        raise ValueError("picture")
+    if len(question) > 4_000:
+        raise ValueError("message")
+    return f"{question or _PHOTO_PROMPT}\n\n[[nexus-photo:{picture}]]"
+
+
+def _current_user_content(messages: list[dict]) -> str:
     for message in reversed(messages):
         if message.get("role") != "user":
             continue
@@ -188,6 +216,24 @@ def _latest_user(messages: list[dict]) -> str:
             continue
         return content
     return ""
+
+
+def _latest_photo(messages: list[dict]) -> str:
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        found = _PHOTO_MARK.search(str(message.get("content") or ""))
+        if found:
+            return found.group(1)
+    return ""
+
+
+def _without_photo(content: str) -> str:
+    return _PHOTO_MARK.sub("", content).strip()
+
+
+def _latest_user(messages: list[dict]) -> str:
+    return _without_photo(_current_user_content(messages))
 
 
 def _computer_answer(text: str) -> str | None:
@@ -335,21 +381,45 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
     if not key:
         print("NEXUS answer: language model is not configured", flush=True)
         return None, ""
-    turns: list[dict[str, str]] = []
+    photo = _latest_photo(messages)
+    turns: list[dict] = []
     for message in messages:
         role = str(message.get("role") or "")
         content = str(message.get("content") or "").strip()
         if role not in {"user", "assistant"} or not content or content.startswith("Tool result"):
             continue
-        turns.append({"role": role, "content": content[:4000]})
+        text = _without_photo(content) or (_PHOTO_PROMPT if _PHOTO_MARK.search(content) else "")
+        if not text:
+            continue
+        turns.append({"role": role, "content": text[:4000]})
     if not turns:
         return None, ""
+    system = _SIMPLE_SYSTEM
+    if photo:
+        system += (
+            " The user attached a photo. Read the text in it, including handwriting. "
+            "If it is schoolwork, explain the steps so they understand. "
+            "If the picture is too blurry, say what you can see and what to photograph again."
+        )
+    sent: list[dict] = [{"role": "system", "content": system}, *turns[-8:]]
+    if photo:
+        for index in range(len(sent) - 1, -1, -1):
+            if sent[index].get("role") != "user":
+                continue
+            sent[index] = {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": sent[index]["content"]},
+                    {"type": "image_url", "image_url": {"url": photo}},
+                ],
+            }
+            break
     try:
         import httpx
 
         body = {
             "model": _CLOUD_MODEL,
-            "messages": [{"role": "system", "content": _SIMPLE_SYSTEM}, *turns[-8:]],
+            "messages": sent,
             "temperature": 0.4,
             "max_tokens": 900,
             "reasoning_effort": "low" if think else "none",
@@ -364,7 +434,7 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
                 "User-Agent": f"NEXUS-AI/{VERSION}",
             },
             json=body,
-            timeout=45.0,
+            timeout=60.0 if photo else 45.0,
         )
         response.raise_for_status()
         message = response.json()["choices"][0]["message"]

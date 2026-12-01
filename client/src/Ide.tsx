@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 
 type Turn = {
   status: string;
@@ -51,10 +51,42 @@ function previewLink(content: string) {
   return match[0].endsWith("/") ? match[0] : `${match[0]}/`;
 }
 
+const photoMark = /\[\[nexus-photo:(data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+)\]\]/;
+
+function compressImage(image: CanvasImageSource, width: number, height: number) {
+  const longest = Math.max(width, height) || 1;
+  let scale = longest > 1280 ? 1280 / longest : 1;
+  let quality = 0.72;
+  let url = "";
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const pen = canvas.getContext("2d");
+    if (!pen) return "";
+    pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+    url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length <= 320000) return url;
+    quality = Math.max(0.32, quality - 0.12);
+    scale *= 0.75;
+  }
+  return url.length <= 320000 ? url : "";
+}
+
 function MessageBody({ content }: { content: string }) {
-  const preview = previewLink(content);
-  if (!preview) return <p>{content}</p>;
-  const [before, after] = content.split(preview);
+  const photo = content.match(photoMark);
+  const text = content.replace(photoMark, "").trim();
+  const preview = previewLink(text);
+  const picture = photo ? <img className="shot" alt="Photo sent to NEXUS" src={photo[1]} /> : null;
+  if (!preview) {
+    return (
+      <>
+        {text ? <p>{text}</p> : null}
+        {picture}
+      </>
+    );
+  }
+  const [before, after] = text.split(preview);
   return (
     <>
       <p>
@@ -64,6 +96,7 @@ function MessageBody({ content }: { content: string }) {
         </a>
         {after}
       </p>
+      {picture}
       <iframe className="preview" title="Built by NEXUS" src={preview} sandbox="allow-scripts" />
     </>
   );
@@ -93,8 +126,14 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   const [thinkingNow, setThinkingNow] = useState(false);
   const [think, setThink] = useState(() => localStorage.getItem("nexus-think") === "1");
   const [thoughts, setThoughts] = useState<Record<number, string>>({});
+  const [photo, setPhoto] = useState("");
+  const [photoError, setPhotoError] = useState("");
+  const [cameraOn, setCameraOn] = useState(false);
   const gutter = useRef<HTMLPreElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const tab = tabs.find((item) => item.path === active);
 
   useEffect(() => {
@@ -147,19 +186,104 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     setBusy(turn.status === "confirm");
   }
 
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setCameraOn(false);
+  }
+
+  useEffect(() => () => stopCamera(), []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!cameraOn || !video || !stream) return;
+    video.srcObject = stream;
+    video.play().catch(() => undefined);
+  }, [cameraOn]);
+
+  async function openCamera() {
+    setPhotoError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      photoInput.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } },
+      });
+      streamRef.current = stream;
+      setCameraOn(true);
+    } catch {
+      photoInput.current?.click();
+    }
+  }
+
+  function usePicture(shot: string) {
+    if (!shot) {
+      setPhotoError("That photo is too large. Move closer and try again.");
+      return;
+    }
+    setPhoto(shot);
+    setPhotoError("");
+  }
+
+  function takePicture() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    usePicture(compressImage(video, video.videoWidth, video.videoHeight));
+    stopCamera();
+  }
+
+  function onPhotoFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("Choose a picture.");
+      return;
+    }
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      usePicture(compressImage(image, image.naturalWidth, image.naturalHeight));
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      setPhotoError("That picture could not be opened.");
+    };
+    image.src = url;
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
-    if (!text || busy) return;
+    if ((!text && !photo) || busy) return;
+    const sentPhoto = photo;
     setMessage("");
+    setPhoto("");
     setBusy(true);
     setWaiting(true);
     setThinkingNow(think);
-    const body: { message: string; think: boolean; file?: { path: string; content: string } } = { message: text, think };
+    const body: { message: string; think: boolean; image?: string; file?: { path: string; content: string } } = {
+      message: text,
+      think,
+    };
+    if (sentPhoto) body.image = sentPhoto;
     if (tab) body.file = { path: tab.path, content: tab.content.slice(0, 12000) };
     try {
-      await follow(await (await api("/api/chat", body)).json());
+      const data = await (await api("/api/chat", body)).json();
+      if (data.error && !data.turn) {
+        setPhoto(sentPhoto);
+        setPhotoError(data.error);
+        setBusy(false);
+        return;
+      }
+      await follow(data);
     } catch {
+      setPhoto(sentPhoto);
       setBusy(false);
     } finally {
       setWaiting(false);
@@ -279,7 +403,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
         </header>
         <div className="log" ref={logRef}>
           {messages.length === 0 && turn.status === "idle" ? (
-            <p className="tree-note">Ask for a game, an app, or a website. You still approve the file before it is saved.</p>
+            <p className="tree-note">Ask a question, or take a photo of homework and send it with what you need help with.</p>
           ) : null}
           {messages.map((item, index) => (
             <article key={index} className={item.role}>
@@ -309,10 +433,24 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           ) : null}
           {turn.error ? <p className="error">{turn.hint ? `${turn.error} ${turn.hint}` : turn.error}</p> : null}
         </div>
+        {photo ? (
+          <div className="photo-preview">
+            <img alt="Photo ready to send" src={photo} />
+            <span>Photo ready</span>
+            <button type="button" className="quiet" onClick={() => setPhoto("")} disabled={busy}>
+              Remove
+            </button>
+          </div>
+        ) : null}
+        {photoError ? <p className="error photo-error">{photoError}</p> : null}
         <form className="composer" onSubmit={send}>
+          <input ref={photoInput} className="photo-file" type="file" accept="image/*" onChange={onPhotoFile} />
+          <button type="button" className="photo" disabled={busy} onClick={openCamera}>
+            Photo
+          </button>
           <textarea
             value={message}
-            placeholder={tab ? `Ask about ${tab.name}` : "Ask NEXUS something"}
+            placeholder={photo ? "Ask about this photo" : tab ? `Ask about ${tab.name}` : "Ask NEXUS something"}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -321,12 +459,35 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
               }
             }}
           />
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy || (!message.trim() && !photo)}>
             Send
           </button>
         </form>
         {busy && !turn.pending ? <p className="wait-note">NEXUS is answering. Send turns back on when it finishes.</p> : null}
       </section>
+      {cameraOn ? (
+        <div className="modal">
+          <div>
+            <h2>Take a picture</h2>
+            <video ref={videoRef} autoPlay playsInline muted />
+            <button type="button" onClick={takePicture}>
+              Take picture
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                photoInput.current?.click();
+              }}
+            >
+              Choose a saved photo
+            </button>
+            <button type="button" onClick={stopCamera}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
       {turn.pending ? (
         <div className="modal">
           <div>

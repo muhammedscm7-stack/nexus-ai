@@ -25,7 +25,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 CLIENT_DIST = Path(__file__).resolve().parents[1] / "client" / "dist"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 4000
-MAX_BODY = 200_000
+MAX_BODY = 800_000
 _PUBLIC_API = {"/api/health", "/api/auth/login"}
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -238,11 +238,18 @@ class WebApp:
             "turn": self.turn.snapshot(),
         }
 
-    def start_chat(self, message: str, context: str = "", think: bool = False) -> dict:
+    def start_chat(self, message: str, context: str = "", think: bool = False, image: str = "") -> dict:
+        from core.local_model import attach_photo
+
         text = message.strip()
-        if not text:
+        if image.strip():
+            try:
+                text = attach_photo(text, image)
+            except ValueError:
+                return {"error": "That picture could not be used. Try a smaller photo."}
+        elif not text:
             return {"error": "Type a message first."}
-        if len(text) > 20_000:
+        elif len(text) > 20_000:
             return {"error": "That message is too long."}
         with self.turn.cv:
             if self.turn.status in {"running", "confirm"}:
@@ -355,7 +362,14 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                 context = ""
                 if file_info:
                     context = str(file_info.get("path") or "") + "\n\n" + str(file_info.get("content") or "")
-                self._send_json(app.start_chat(str(payload.get("message") or ""), context, bool(payload.get("think"))))
+                self._send_json(
+                    app.start_chat(
+                        str(payload.get("message") or ""),
+                        context,
+                        bool(payload.get("think")),
+                        str(payload.get("image") or ""),
+                    )
+                )
                 return
             if path == "/api/file":
                 self._save_file(payload)

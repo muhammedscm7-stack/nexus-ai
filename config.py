@@ -318,10 +318,19 @@ SECRET_RE = re.compile(
 )
 
 
+_PHOTO_MARK = re.compile(
+    r"(\[\[nexus-photo:data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+\]\])"
+)
+
+
 def redact(text: str) -> str:
     if not text:
         return ""
-    return SECRET_RE.sub("[REDACTED]", text)
+    parts = _PHOTO_MARK.split(text)
+    cleaned: list[str] = []
+    for index, part in enumerate(parts):
+        cleaned.append(part if index % 2 else SECRET_RE.sub("[REDACTED]", part))
+    return "".join(cleaned)
 
 
 def log_exception(exc: BaseException) -> None:

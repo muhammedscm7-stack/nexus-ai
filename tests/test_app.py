@@ -658,6 +658,60 @@ class ProviderTests(unittest.TestCase):
         programming = builtin_reply([{"role": "user", "content": "what is a list"}], allow_cloud=False)
         self.assertIn("append", programming.lower())
 
+    def test_a_photo_is_read_instead_of_a_programming_definition(self) -> None:
+        import httpx
+
+        from config import redact
+        from core.local_model import answer_question, attach_photo
+
+        picture = "data:image/jpeg;base64," + ("A" * 40)
+        stored = attach_photo("what is a list", picture)
+        self.assertIn("[[nexus-photo:", stored)
+        self.assertIn(picture, redact(stored + "\napi_key=super-secret-value"))
+        self.assertIn("[REDACTED]", redact("api_key=super-secret-value\n\n" + stored))
+        offline = answer_question([{"role": "user", "content": stored}], allow_cloud=False)
+        self.assertNotIn("append", offline[0].lower())
+        self.assertIn("picture", offline[0].lower())
+        with self.assertRaises(ValueError):
+            attach_photo("help", "https://example.com/homework.jpg")
+
+        class Response:
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return {"choices": [{"message": {"content": "Question 1 asks for the sum of 2 and 3, which is 5."}}]}
+
+        def post(url, headers, json, timeout):  # noqa: A002
+            content = json["messages"][-1]["content"]
+            self.assertIsInstance(content, list)
+            self.assertEqual(content[1]["image_url"]["url"], picture)
+            self.assertIn("schoolwork", json["messages"][0]["content"])
+            self.assertEqual(timeout, 60.0)
+            follow = json["messages"]
+            self.assertIn("question 2", follow[-1]["content"][0]["text"].lower())
+            return Response()
+
+        previous_key = os.environ.get("NEXUS_API_KEY")
+        previous_post = httpx.post
+        os.environ["NEXUS_API_KEY"] = "test-key"
+        httpx.post = post
+        try:
+            reply = answer_question(
+                [
+                    {"role": "user", "content": stored},
+                    {"role": "assistant", "content": "The first question is 2 plus 3."},
+                    {"role": "user", "content": "what about question 2"},
+                ]
+            )[0]
+        finally:
+            httpx.post = previous_post
+            if previous_key is None:
+                os.environ.pop("NEXUS_API_KEY", None)
+            else:
+                os.environ["NEXUS_API_KEY"] = previous_key
+        self.assertIn("sum of 2 and 3", reply)
+
     def test_identity_question_is_answered_without_the_model(self) -> None:
         from core.local_model import builtin_reply
 
@@ -777,6 +831,29 @@ class WebTests(unittest.TestCase):
                     payload = json.loads(response.read().decode("utf-8"))
                 self.assertEqual(payload["turn"]["status"], "done")
                 self.assertTrue(any("Hello" in message["content"] for message in payload["messages"]))
+                picture = urllib.request.Request(
+                    base + "/api/chat",
+                    data=json.dumps(
+                        {
+                            "message": "help with this homework",
+                            "image": "data:image/jpeg;base64," + ("A" * 40),
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                )
+                with urllib.request.urlopen(picture, timeout=20) as response:
+                    pictured = json.loads(response.read().decode("utf-8"))
+                self.assertTrue(
+                    any("could not read that picture" in message["content"].lower() for message in pictured["messages"])
+                )
+                rejected = urllib.request.Request(
+                    base + "/api/chat",
+                    data=json.dumps({"message": "help", "image": "https://example.com/a.jpg"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                )
+                with urllib.request.urlopen(rejected, timeout=20) as response:
+                    refused = json.loads(response.read().decode("utf-8"))
+                self.assertIn("could not be used", refused["error"])
             finally:
                 httpd.shutdown()
                 thread.join(timeout=5)

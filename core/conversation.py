@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from database.database import Database
 
 MAX_CONTEXT_CHARS = 20_000
+_PHOTO_PAYLOAD = re.compile(
+    r"\[\[nexus-photo:data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+\]\]"
+)
 
 
 @dataclass
@@ -68,7 +72,7 @@ class Conversation:
         selected_rev: list[dict] = []
         used = 0
         for row in reversed(rows):
-            size = len(row["content"])
+            size = len(_PHOTO_PAYLOAD.sub("[photo]", row["content"]))
             if selected_rev and used + size > max_chars:
                 break
             selected_rev.append(row)
