@@ -712,6 +712,88 @@ class ProviderTests(unittest.TestCase):
                 os.environ["NEXUS_API_KEY"] = previous_key
         self.assertIn("sum of 2 and 3", reply)
 
+    def test_an_application_uses_the_coding_assistant(self) -> None:
+        import httpx
+
+        from config import ROOT
+        from core.local_model import answer_question, is_coding_request
+        from tools.file_manager import is_app_source
+
+        self.assertFalse(is_coding_request("make a snake game"))
+        self.assertFalse(is_coding_request("make a food poster"))
+        self.assertTrue(is_coding_request("build an application"))
+        self.assertTrue(is_coding_request("fix the bug in this game"))
+        self.assertTrue(is_app_source(ROOT / "core" / "local_model.py"))
+        self.assertFalse(is_app_source(Path(tempfile.gettempdir()) / "notes.txt"))
+        offline = answer_question([{"role": "user", "content": "build an application"}], allow_cloud=False)
+        self.assertIn("coding model", offline[0].lower())
+        self.assertNotIn("I'll build this", offline[0])
+        poster = answer_question([{"role": "user", "content": "make a food poster"}], allow_cloud=False)
+        self.assertIn("Allow the file", poster[0])
+
+        class Response:
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    "I'll add a button.\n"
+                                    "<nexus_tool>\n"
+                                    '{"name": "write_file", "arguments": {"path": "button/index.html", "content": "<button>Go</button>"}}\n'
+                                    "</nexus_tool>"
+                                )
+                            }
+                        }
+                    ]
+                }
+
+        def post(url, headers, json, timeout):  # noqa: A002
+            self.assertIn("project folder", json["messages"][0]["content"].lower())
+            self.assertIn("nexus_tool", json["messages"][0]["content"])
+            self.assertIn("Tool result", json["messages"][-2]["content"])
+            self.assertEqual(timeout, 60.0)
+            return Response()
+
+        previous_key = os.environ.get("NEXUS_API_KEY")
+        previous_post = httpx.post
+        os.environ["NEXUS_API_KEY"] = "test-key"
+        httpx.post = post
+        try:
+            reply = answer_question(
+                [
+                    {"role": "user", "content": "build an application"},
+                    {"role": "assistant", "content": "I'll look at the folder."},
+                    {"role": "user", "content": "Tool result (list_dir):\napp.py"},
+                    {"role": "user", "content": "build an application"},
+                ]
+            )[0]
+        finally:
+            httpx.post = previous_post
+            if previous_key is None:
+                os.environ.pop("NEXUS_API_KEY", None)
+            else:
+                os.environ["NEXUS_API_KEY"] = previous_key
+        self.assertIn("<nexus_tool>", reply)
+        self.assertIn("button", reply)
+        from core.local_model import _attach_save
+
+        from core.local_model import _normalize_tool_call
+
+        converted = _normalize_tool_call(
+            "I'll look.\n<tool_call>\n<function=list_dir>\n<parameter=path>\nprojects\n</parameter>\n</function>\n</tool_call>"
+        )
+        self.assertIn('"name": "list_dir"', converted)
+        self.assertNotIn("<tool_call>", converted)
+        saved = _attach_save("See this.\n```html\n<h1>Hi</h1>\n```", "button app")
+        self.assertIn("write_file", saved)
+        self.assertIn("<h1>Hi</h1>", saved)
+        self.assertIn("NEXUS", saved)
+        self.assertNotIn("```", saved)
+
     def test_identity_question_is_answered_without_the_model(self) -> None:
         from core.local_model import builtin_reply
 

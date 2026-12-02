@@ -57,6 +57,15 @@ def made_dir() -> Path:
     return app_home() / "made"
 
 
+def projects_dir() -> Path:
+    """Folder where NEXUS saves programs it builds or edits."""
+    home = Path.home()
+    for desktop in (home / "Desktop", home / "OneDrive" / "Desktop"):
+        if desktop.is_dir():
+            return desktop / "NEXUS"
+    return app_home() / "projects"
+
+
 def env_path() -> Path:
     override = os.environ.get("NEXUS_ENV_FILE", "").strip()
     if override:

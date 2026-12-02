@@ -115,8 +115,17 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
     from core.maker import build_reply, is_project_request, project_followup
 
     last = str((messages[-1].get("content") if messages else "") or "")
-    if last.startswith("Tool result") and is_project_request(user):
+    if last.startswith("Tool result") and is_project_request(user) and not is_coding_request(user):
         return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
+    if is_coding_request(user):
+        if allow_cloud:
+            coded, thought = _coding_answer(messages, think=think)
+            if coded:
+                return coded, thought if think else ""
+        return (
+            "I can change a program, but the coding model is not available right now. Ask again in a moment.",
+            _note(think, "This asks me to change a program, so I'll use the coding model when it is available."),
+        )
     editor = _editor_context(messages)
     if editor and _ABOUT_EDITOR.search(user):
         return _explain_editor(*editor), _note(think, "A file is open in the editor, so I'll describe that file.")
@@ -174,7 +183,7 @@ class LocalProvider(AIProvider):
 
     def _complete(self, messages: list[dict], temperature: float) -> str:
         self.last_thought = ""
-        if not self.force_builtin and not _latest_photo(messages):
+        if not self.force_builtin and not _latest_photo(messages) and not is_coding_request(_latest_user(messages)):
             path = model_path()
             if path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
                 try:
@@ -253,7 +262,8 @@ def _about_nexus(text: str) -> str | None:
         return None
     return (
         "I answer questions. You can ask about a topic, schoolwork, writing, translation, or code. "
-        "I can also do math, or make a game, an app, an ad, or a page."
+        "I can build or change a program in the NEXUS folder on this computer, and I ask before I save. "
+        "I can also do math, or make a game, an ad, or a page."
     )
 
 
@@ -345,6 +355,164 @@ def _concept_example(name: str) -> str:
         "boolean": "print(3 > 1)",
     }
     return examples.get(name, "")
+
+
+def is_coding_request(text: str) -> bool:
+    """True when the user wants a program changed, not a one-page game or poster."""
+    from core.maker import _kind
+
+    lowered = re.sub(r"\s+", " ", text.lower()).strip()
+    if re.search(r"\b(what|why|when|who|explain|define|how does|how do)\b", lowered):
+        return False
+    if re.search(r"\b(fix|debug|refactor|implement)\b", lowered):
+        return True
+    if re.search(r"\b(edit|modify|change|update|add)\b", lowered) and re.search(
+        r"\b(file|code|function|bug|project|app|application|page|game|script|program)\b",
+        lowered,
+    ):
+        return True
+    if re.search(r"\b(build|make|create|write)\b", lowered) and re.search(r"\bapplications?\b", lowered):
+        return _kind(lowered) == "board"
+    return False
+
+
+def _coding_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
+    """Ask the model to read and change files, one confirmed step at a time."""
+    from config import VERSION, get_api_key, projects_dir
+    from core.assistant import TOOL_INSTRUCTIONS
+
+    key = get_api_key({"provider": "groq"})
+    if not key:
+        print("NEXUS answer: language model is not configured", flush=True)
+        return None, ""
+    folder = projects_dir()
+    system = (
+        "You are NEXUS, a coding assistant. "
+        f"Save and edit programs only inside this folder: {folder}. "
+        "Read a file before you edit it. Change one file at a time. "
+        "For a new program, create a new folder inside that project folder. "
+        "When the user asks you to build, make, create, fix, or change a program, save the file with a tool. "
+        "Do not stop after a code block. "
+        "If a tool result says the file was written, tell the user the path and stop. "
+        "If the user only wants an explanation, reply in prose and do not save a file. "
+        "Do not read secrets or .env files. Do not change the NEXUS program itself.\n\n"
+        + TOOL_INSTRUCTIONS
+    )
+    editor = _editor_context(messages)
+    if editor:
+        path, text = editor
+        system += f"\n\nThe open editor file is {path}:\n{text[:6000]}"
+    turns: list[dict[str, str]] = []
+    for message in messages:
+        role = str(message.get("role") or "")
+        content = str(message.get("content") or "").strip()
+        if role not in {"user", "assistant"} or not content:
+            continue
+        if content.startswith("Tool result"):
+            turns.append({"role": "user", "content": content[:8000]})
+            continue
+        text = _without_photo(content)
+        if not text:
+            continue
+        turns.append({"role": role, "content": text[:4000]})
+    if not turns:
+        return None, ""
+    try:
+        import httpx
+
+        body = {
+            "model": _CLOUD_MODEL,
+            "messages": [{"role": "system", "content": system}, *turns[-8:]],
+            "temperature": 0.2,
+            "max_tokens": 2200,
+            "reasoning_effort": "low" if think else "none",
+        }
+        if think:
+            body["include_reasoning"] = True
+        response = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "User-Agent": f"NEXUS-AI/{VERSION}",
+            },
+            json=body,
+            timeout=60.0,
+        )
+        response.raise_for_status()
+        message = response.json()["choices"][0]["message"]
+        text = str(message.get("content") or "").strip()
+        reasoning = str(message.get("reasoning") or "").strip()[:2500]
+        if not text:
+            text = reasoning
+            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "")
+        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
+        return None, ""
+    if not text:
+        return None, ""
+    if think and not reasoning:
+        reasoning = "I asked the coding model and used its reply."
+    request = _latest_user(messages)
+    return _attach_save(_normalize_tool_call(text), request), reasoning if think else ""
+
+
+def _normalize_tool_call(text: str) -> str:
+    """Turn the model's own tool markup into the one NEXUS already runs."""
+    if re.search(r"<nexus_tool>", text, re.IGNORECASE):
+        return text
+    match = re.search(
+        r"<tool_call>\s*<function=([A-Za-z_]+)>(.*?)</function>\s*</tool_call>",
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if not match:
+        return text
+    arguments = {
+        name: value.strip()
+        for name, value in re.findall(
+            r"<parameter=([A-Za-z_]+)>\s*(.*?)\s*</parameter>",
+            match.group(2),
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+    }
+    import json
+
+    payload = {"name": match.group(1), "arguments": arguments}
+    visible = text[: match.start()].rstrip()
+    return visible + "\n\n<nexus_tool>\n" + json.dumps(payload) + "\n</nexus_tool>"
+
+
+def _attach_save(text: str, request: str) -> str:
+    """Turn a shown program into a confirmed save when the model did not call a tool."""
+    if re.search(r"<nexus_tool>", text, re.IGNORECASE):
+        return text
+    fences = re.findall(r"```([a-zA-Z0-9]*)\s*(.*?)```", text, flags=re.DOTALL)
+    chosen = ""
+    suffix = ""
+    for language, body in fences:
+        kind = language.lower()
+        if kind in {"html", "htm"}:
+            chosen, suffix = body.strip(), ".html"
+            break
+        if kind == "python" and not chosen:
+            chosen, suffix = body.strip(), ".py"
+    if not chosen or not suffix:
+        return text
+    from config import projects_dir
+
+    slug = re.sub(r"[^a-z0-9]+", "-", request.lower()).strip("-")[:40] or "app"
+    name = "index.html" if suffix == ".html" else "app.py"
+    path = projects_dir() / slug / name
+    payload = {"name": "write_file", "arguments": {"path": str(path), "content": chosen}}
+    import json
+
+    return (
+        "I'll save this program. Allow the file to create it.\n\n<nexus_tool>\n"
+        + json.dumps(payload)
+        + "\n</nexus_tool>"
+    )
 
 
 def _code_answer(text: str) -> str | None:

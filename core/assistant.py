@@ -17,6 +17,7 @@ from tools.file_manager import (
     create_folder,
     delete_path,
     ensure_not_sensitive,
+    is_app_source,
     list_dir,
     preview_text,
     read_text,
@@ -326,6 +327,8 @@ class Assistant:
 
     def _read(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. Read a file in the project folder instead."
         ui.notify(f"Reading {path}", "tool")  # type: ignore[attr-defined]
         return f"{path}\n\n{redact(read_text(path))}"
 
@@ -334,6 +337,8 @@ class Assistant:
         content = args.get("content")
         if not isinstance(content, str):
             return "Missing file content."
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. Save the program in the project folder instead."
         ensure_not_sensitive(path)
         if path.exists() and path.is_dir():
             raise SafetyError("That path is a folder, not a file.")
@@ -359,6 +364,8 @@ class Assistant:
 
     def _edit(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. Edit a file in the project folder instead."
         original = read_text(path, limit=200_000, allow_truncate=False)
         old = str(args.get("old") or "")
         new = args.get("new")
@@ -382,6 +389,8 @@ class Assistant:
 
     def _mkdir(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. Create the folder in the project folder instead."
         message = create_folder(path)
         ui.notify(message, "success")  # type: ignore[attr-defined]
         return message
@@ -389,12 +398,16 @@ class Assistant:
     def _list(self, args: dict, ui: object) -> str:
         raw = str(args.get("path") or ".")
         path = resolve_user_path(raw, self.state.workspace)
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. List the project folder instead."
         ui.notify(f"Listing {path}", "tool")  # type: ignore[attr-defined]
         return f"{path}\n\n{list_dir(path)}"
 
     def _delete(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
         ensure_not_sensitive(path)
+        if is_app_source(path):
+            return "That path is part of NEXUS itself. Nothing there was deleted."
         if not path.exists():
             raise SafetyError("Nothing exists at that path.")
         if path.is_dir() and any(path.iterdir()):
@@ -413,6 +426,8 @@ class Assistant:
             ui.notify(reason, "error")  # type: ignore[attr-defined]
             return f"Refused to run this command. {reason}\nCommand: {command}"
         cwd = resolve_cwd(None if args.get("cwd") is None else str(args.get("cwd")), self.state.workspace)
+        if is_app_source(cwd):
+            return "That folder is part of NEXUS itself. Run the command in the project folder instead."
         timeout = _timeout(args.get("timeout"))
         if not ui.approve_command(command, cwd):  # type: ignore[attr-defined]
             ui.notify("Command was not run.", "warning")  # type: ignore[attr-defined]

@@ -78,6 +78,25 @@ def is_internal_data(path: Path) -> bool:
         return False
 
 
+def is_app_source(path: Path) -> bool:
+    """True for the NEXUS program itself. Built pages under made/ stay writable."""
+    from config import ROOT, made_dir
+
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return True
+    try:
+        resolved.relative_to(ROOT.resolve())
+    except ValueError:
+        return False
+    try:
+        resolved.relative_to(made_dir().resolve())
+    except ValueError:
+        return True
+    return False
+
+
 def resolve_user_path(raw: str, workspace: Path) -> Path:
     cleaned = raw.strip().strip('"').strip("'")
     if not cleaned:

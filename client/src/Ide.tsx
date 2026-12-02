@@ -403,7 +403,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
         </header>
         <div className="log" ref={logRef}>
           {messages.length === 0 && turn.status === "idle" ? (
-            <p className="tree-note">Ask a question, or take a photo of homework and send it with what you need help with.</p>
+            <p className="tree-note">Ask a question, take a photo, or ask NEXUS to build or change a program. It asks before it saves a file.</p>
           ) : null}
           {messages.map((item, index) => (
             <article key={index} className={item.role}>
