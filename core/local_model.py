@@ -93,12 +93,18 @@ _SIMPLE_SYSTEM = (
 _CLOUD_MODEL = "qwen/qwen3.8-27b"
 
 
+def _selected_model() -> str:
+    from config import cloud_model_name, load_settings
+
+    return cloud_model_name(load_settings())
+
+
 def builtin_reply(messages: list[dict], allow_cloud: bool = True, think: bool = False) -> str:
     answer, _thought = answer_question(messages, allow_cloud=allow_cloud, think=think)
     return answer
 
 
-def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool = False) -> tuple[str, str]:
+def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool = False, agent: bool = False) -> tuple[str, str]:
     """Return the reply and, when thinking is on, a short note about how it was chosen."""
     if _PHOTO_MARK.search(_current_user_content(messages)):
         if allow_cloud:
@@ -119,7 +125,7 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
         return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
     if is_coding_request(user):
         if allow_cloud:
-            coded, thought = _coding_answer(messages, think=think)
+            coded, thought = _coding_answer(messages, think=think, agent=agent)
             if coded:
                 return coded, thought if think else ""
         return (
@@ -156,6 +162,10 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
     if code:
         return code, _note(think, "This asks for code, so I'll write a short Python version.")
     if allow_cloud:
+        if agent:
+            coded, thought = _coding_answer(messages, think=think, agent=True)
+            if coded:
+                return coded, thought if think else ""
         cloud, thought = _cloud_answer(messages, think=think)
         if cloud:
             return cloud, thought if think else ""
@@ -173,6 +183,7 @@ class LocalProvider(AIProvider):
         self.allow_download = False
         self.force_builtin = False
         self.think = False
+        self.agent = False
         self.last_thought = ""
 
     async def stream(self, messages: list[dict[str, str]], temperature: float):
@@ -192,7 +203,12 @@ class LocalProvider(AIProvider):
                     return _llama_complete(path, messages, temperature)
                 except Exception:
                     self.last_thought = ""
-        answer, thought = answer_question(messages, allow_cloud=not self.force_builtin, think=self.think)
+        answer, thought = answer_question(
+            messages,
+            allow_cloud=not self.force_builtin,
+            think=self.think,
+            agent=self.agent,
+        )
         self.last_thought = thought
         return answer
 
@@ -376,7 +392,7 @@ def is_coding_request(text: str) -> bool:
     return False
 
 
-def _coding_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
+def _coding_answer(messages: list[dict], think: bool = False, agent: bool = False) -> tuple[str | None, str]:
     """Ask the model to read and change files, one confirmed step at a time."""
     from config import VERSION, get_api_key, projects_dir
     from core.assistant import TOOL_INSTRUCTIONS
@@ -398,6 +414,11 @@ def _coding_answer(messages: list[dict], think: bool = False) -> tuple[str | Non
         "Do not read secrets or .env files. Do not change the NEXUS program itself.\n\n"
         + TOOL_INSTRUCTIONS
     )
+    if agent:
+        system += (
+            "\n\nUse this order: think of the next step, act with one tool when a file or command is required, "
+            "observe the tool result, then verify the task is finished before you stop."
+        )
     editor = _editor_context(messages)
     if editor:
         path, text = editor
@@ -421,7 +442,7 @@ def _coding_answer(messages: list[dict], think: bool = False) -> tuple[str | Non
         import httpx
 
         body = {
-            "model": _CLOUD_MODEL,
+            "model": _selected_model(),
             "messages": [{"role": "system", "content": system}, *turns[-8:]],
             "temperature": 0.2,
             "max_tokens": 2200,
@@ -586,7 +607,7 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
         import httpx
 
         body = {
-            "model": _CLOUD_MODEL,
+            "model": _selected_model(),
             "messages": sent,
             "temperature": 0.4,
             "max_tokens": 900,

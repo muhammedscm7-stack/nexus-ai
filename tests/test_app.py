@@ -260,6 +260,12 @@ class SafetyTests(IsolatedCase):
         assert tool is not None
         self.assertIn("index.html", tool["arguments"]["path"])
         self.assertIn("<canvas", tool["arguments"]["content"])
+        dashboard = build_reply("can you build me a shool dashboard", self.home)
+        assert dashboard is not None
+        self.assertIn("school dashboard", dashboard)
+        self.assertIn("Due today", dashboard)
+        self.assertIn("Essay draft", dashboard)
+        self.assertNotIn("can you build me", dashboard)
         ad = build_reply("can you make a food ad", self.home)
         assert ad is not None
         self.assertIn("Hot, fresh", ad)
@@ -800,6 +806,40 @@ class ProviderTests(unittest.TestCase):
         reply = builtin_reply([{"role": "user", "content": "what do you do?"}], allow_cloud=False)
         self.assertIn("I answer questions", reply)
         self.assertNotIn("could not answer", reply.lower())
+
+
+class SessionApiTests(unittest.TestCase):
+    def test_conversations_can_be_renamed_and_reopened(self) -> None:
+        from web.server import WebApp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = {name: os.environ.get(name) for name in ("NEXUS_HOME", "NEXUS_ENV_FILE", "NEXUS_API_KEY")}
+            os.environ["NEXUS_HOME"] = tmp
+            os.environ["NEXUS_ENV_FILE"] = str(Path(tmp) / ".env")
+            os.environ.pop("NEXUS_API_KEY", None)
+            app = WebApp()
+            try:
+                first = app.state.conversation.session_id
+                renamed = app.rename_session(first, "Homework chat")
+                self.assertTrue(any(item["title"] == "Homework chat" for item in renamed["sessions"]))
+                self.assertIn("qwen/qwen3.8-27b", renamed["models"])
+                second = app.new_chat()
+                self.assertNotEqual(second["session_id"], first)
+                opened = app.open_session(first)
+                self.assertEqual(opened["session_id"], first)
+                self.assertIn("messages", opened)
+                refused = app.set_cloud_model("not-a-model")
+                self.assertEqual(refused["model"], "qwen/qwen3.8-27b")
+                chosen = app.set_cloud_model("qwen/qwen3.8-27b")
+                self.assertEqual(chosen["model"], "qwen/qwen3.8-27b")
+                self.assertEqual(chosen["turn"]["steps"], [])
+            finally:
+                app.close()
+                for name, value in previous.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
 
 
 class InterfaceTests(unittest.TestCase):

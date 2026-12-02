@@ -33,6 +33,10 @@ _TYPOS = {
     "appication": "application",
     "websit": "website",
     "webstie": "website",
+    "shool": "school",
+    "schol": "school",
+    "dashbaord": "dashboard",
+    "dashbord": "dashboard",
     "programe": "program",
     "calulator": "calculator",
     "calculater": "calculator",
@@ -46,6 +50,7 @@ _NOUN = re.compile(
     re.IGNORECASE,
 )
 _KINDS = (
+    ("dashboard", re.compile(r"\bdashboards?\b", re.IGNORECASE)),
     ("ad", re.compile(r"\b(ads?|advertisements?|adverts?|commercials?|banners?)\b", re.IGNORECASE)),
     ("poster", re.compile(r"\b(flyers?|posters?|menus?)\b", re.IGNORECASE)),
     ("driving", re.compile(r"driv|racing|race car|\bcar\b|\broad\b", re.IGNORECASE)),
@@ -218,6 +223,7 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
         "poster": _poster,
         "ad": _ad,
         "arcade": _arcade,
+        "dashboard": _dashboard,
         "board": _board,
     }
     body, script, extra = builders[kind](title, request)
@@ -705,6 +711,59 @@ def _site(title: str, request: str) -> tuple[str, str, str]:
 </section>
 """
     return body, "document.getElementById('state').textContent = 'Made with NEXUS';", ""
+
+
+def _dashboard(title: str, request: str) -> tuple[str, str, str]:
+    request = _normalize(request)
+    school = bool(re.search(r"\b(school|class|homework|student|teacher)\b", request, re.IGNORECASE))
+    if school:
+        cards = (("Classes", "4"), ("Due today", "2"), ("Average", "88"))
+        rows = (("Math", "9:00"), ("Science", "10:30"), ("English", "1:00"))
+        heading = "Today"
+        items = ("Essay draft", "Lab report")
+        placeholder = "Add an assignment"
+    else:
+        cards = (("Open", "12"), ("Done", "7"), ("Waiting", "3"))
+        rows = (("Review", "Today"), ("Update", "This week"), ("Share", "Friday"))
+        heading = _esc(title)
+        items = ("New update", "Follow up")
+        placeholder = "Add an update"
+    stats = "".join(
+        f'<article class="card stat"><span>{_esc(label)}</span><strong>{_esc(value)}</strong></article>'
+        for label, value in cards
+    )
+    schedule = "".join(f"<p><b>{_esc(name)}</b> · {_esc(when)}</p>" for name, when in rows)
+    listing = "".join(f"<p>{_esc(item)}</p>" for item in items)
+    body = f"""
+<section class="stats">{stats}</section>
+<section class="dash">
+  <article class="card"><h2>{heading}</h2>{schedule}</article>
+  <article class="card"><h2>To do</h2><div id="list">{listing}</div>
+    <div class="row"><input id="text" placeholder="{placeholder}"><button id="add">Add</button></div>
+  </article>
+</section>
+"""
+    script = """
+document.getElementById("state").textContent = "Today";
+document.getElementById("add").onclick = () => {
+  const text = document.getElementById("text").value.trim();
+  if (!text) return;
+  const line = document.createElement("p");
+  line.textContent = text;
+  document.getElementById("list").appendChild(line);
+  document.getElementById("text").value = "";
+};
+"""
+    extra = (
+        "main { max-width: 1040px; } "
+        ".stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } "
+        ".stat strong { display: block; margin-top: 6px; font-size: 36px; letter-spacing: -.05em; color: var(--ink); } "
+        ".stat span { color: var(--muted); font-size: 13px; } "
+        ".dash { display: grid; grid-template-columns: 1.2fr .8fr; gap: 12px; } "
+        ".dash p { margin: 8px 0; } "
+        "@media (max-width: 700px) { .stats, .dash { grid-template-columns: 1fr; } }"
+    )
+    return body, script, extra
 
 
 def _board(_title: str, request: str) -> tuple[str, str, str]:

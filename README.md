@@ -114,6 +114,20 @@ You can change the provider, model, style, temperature, memory, and key later wi
 
 On the first launch, `NEXUS_PROVIDER`, `NEXUS_MODEL`, `NEXUS_BASE_URL`, `NEXUS_TEMPERATURE`, `NEXUS_STYLE`, and `NEXUS_MEMORY` seed the settings. After that, `/settings` is what NEXUS uses. The API key is always read from `.env` or the process environment.
 
+## Web assistant
+
+From the `nexus-ai` folder, with the virtual environment active:
+
+```powershell
+python -m web.server
+```
+
+Open http://127.0.0.1:4000 and sign in. The password is written to `data/sign-in.txt` the first time the server starts. Leave that window open.
+
+The chat has a conversation list. Rename the current conversation in the name box, or open an older one. **New** starts another conversation. **Agent** makes NEXUS plan a task, use a tool when one is needed, and show Think, Act, Observe, and Verify. **Think** shows how an answer was chosen. Replies can include Markdown and a Copy button on code blocks. The model list uses the key already stored in `.env` or `NEXUS_API_KEY`. The key is not shown in the page.
+
+Built pages, photos, and file confirmation stay in the same chat. A game, ad, poster, or dashboard is still one page you allow before it is saved. A program NEXUS changes is saved in the NEXUS folder on the Desktop, after you allow it.
+
 ## Launch
 
 Typing `python` by itself opens a blank `>>>` prompt. That prompt is Python, not NEXUS.

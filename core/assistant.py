@@ -183,8 +183,8 @@ class Assistant:
         self.memory = memory
         self.provider_factory = provider_factory or build_provider
 
-    def respond(self, user_text: str, ui: object, context: str = "", think: bool = False) -> None:
-        asyncio.run(self._respond(user_text, ui, context, think))
+    def respond(self, user_text: str, ui: object, context: str = "", think: bool = False, agent: bool = False) -> None:
+        asyncio.run(self._respond(user_text, ui, context, think, agent))
 
     def build_system_prompt(self, user_text: str, memory_note: str = "") -> str:
         settings = self.state.settings
@@ -216,7 +216,12 @@ class Assistant:
         ]
         return "\n\n".join(part for part in parts if part)
 
-    async def _respond(self, user_text: str, ui: object, context: str = "", think: bool = False) -> None:
+    def _step(self, ui: object, phase: str, text: str, status: str = "done") -> None:
+        note = getattr(ui, "note_step", None)
+        if note is not None:
+            note(phase, text, status)
+
+    async def _respond(self, user_text: str, ui: object, context: str = "", think: bool = False, agent: bool = False) -> None:
         self.state.approve_all_writes = False
         settings = self.state.settings
         cleaned = redact(user_text)
@@ -238,6 +243,9 @@ class Assistant:
         provider = self.provider_factory(settings)
         if think:
             setattr(provider, "think", True)
+        if agent:
+            setattr(provider, "agent", True)
+            self._step(ui, "think", "Read the request and choose the next step.")
         temperature = float(settings.get("temperature", 0.7))
 
         for _ in range(MAX_TOOL_ROUNDS):
@@ -259,6 +267,13 @@ class Assistant:
             if visible:
                 self.state.conversation.add_assistant(visible)
             if tool is None and error is None:
+                if agent:
+                    self._step(
+                        ui,
+                        "verify",
+                        "The reply is complete." if visible else "The reply was empty.",
+                        "done" if visible else "failed",
+                    )
                 if not visible:
                     ui.notify("The model returned an empty response.", "warning")  # type: ignore[attr-defined]
                 return
@@ -273,9 +288,16 @@ class Assistant:
                 )
                 continue
             assert tool is not None
+            if agent:
+                self._step(ui, "act", f"Use {tool['name']}.")
             result = redact(self._run_tool(tool, ui))
+            if agent:
+                failed = any(word in result.lower() for word in ("declined", "refused", "not available", "not valid"))
+                self._step(ui, "observe", result.splitlines()[0][:180] or "The tool finished.", "failed" if failed else "done")
             self.state.conversation.add_tool(f"Tool result ({tool['name']}):\n{result[:10000]}")
 
+        if agent:
+            self._step(ui, "verify", "Stopped after several steps.", "failed")
         ui.notify(  # type: ignore[attr-defined]
             "NEXUS stopped after several tool steps so the reply could not loop forever.",
             "warning",

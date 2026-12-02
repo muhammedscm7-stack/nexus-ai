@@ -11,7 +11,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from config import database_path, load_settings, log_exception, made_dir, provider_spec, redact, save_settings
+from config import (
+    CLOUD_MODELS,
+    cloud_model_name,
+    database_path,
+    load_settings,
+    log_exception,
+    made_dir,
+    provider_spec,
+    redact,
+    save_settings,
+)
 from core.ai_provider import ProviderError
 from core.assistant import Assistant
 from core.conversation import Conversation, SessionState
@@ -20,6 +30,13 @@ from database.database import Database
 from tools.file_manager import SafetyError
 from web.auth import ensure_owner, issue_token, read_token, verify_password
 from web.workspace import editor_roots, list_folder, read_editor_file, save_editor_file
+
+def _session_id(payload: dict) -> int:
+    try:
+        return int(payload.get("id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 CLIENT_DIST = Path(__file__).resolve().parents[1] / "client" / "dist"
@@ -52,6 +69,7 @@ class WebTurn:
         self.pending: dict | None = None
         self.error = ""
         self.hint = ""
+        self.steps: list[dict[str, str]] = []
         self.decision: str | None = None
 
     def reset(self) -> None:
@@ -60,6 +78,7 @@ class WebTurn:
         self.thinking = ""
         self.notices = []
         self.outputs = []
+        self.steps = []
         self.pending = None
         self.error = ""
         self.hint = ""
@@ -73,6 +92,7 @@ class WebTurn:
                 "thinking": self.thinking,
                 "notices": list(self.notices),
                 "outputs": list(self.outputs),
+                "steps": list(self.steps),
                 "pending": dict(self.pending) if self.pending else None,
                 "error": self.error,
                 "hint": self.hint,
@@ -137,6 +157,13 @@ class WebUI:
 
     def finish(self) -> None:
         with self.turn.cv:
+            self.turn.cv.notify_all()
+
+    def note_step(self, phase: str, text: str, status: str = "done") -> None:
+        with self.turn.cv:
+            self.turn.steps.append(
+                {"phase": phase, "text": redact(text)[:240], "status": status if status in {"done", "failed"} else "done"}
+            )
             self.turn.cv.notify_all()
 
     def notify(self, message: str, kind: str = "info") -> None:
@@ -232,13 +259,19 @@ class WebApp:
     def state_payload(self) -> dict:
         spec = provider_spec(self.settings)
         return {
-            "model": self.settings.get("model") or spec.default_model,
+            "model": cloud_model_name(self.settings),
+            "models": list(CLOUD_MODELS),
             "provider": spec.label,
+            "session_id": self.state.conversation.session_id,
+            "sessions": [
+                {"id": row["id"], "title": row["title"], "messages": row["message_count"]}
+                for row in self.db.list_sessions()[:30]
+            ],
             "messages": self.public_messages(),
             "turn": self.turn.snapshot(),
         }
 
-    def start_chat(self, message: str, context: str = "", think: bool = False, image: str = "") -> dict:
+    def start_chat(self, message: str, context: str = "", think: bool = False, image: str = "", agent: bool = False) -> dict:
         from core.local_model import attach_photo
 
         text = message.strip()
@@ -255,14 +288,14 @@ class WebApp:
             if self.turn.status in {"running", "confirm"}:
                 return self.state_payload() | {"error": "NEXUS is still answering."}
             self.turn.reset()
-            self._worker = threading.Thread(target=self._run_chat, args=(text, context, think), daemon=True)
+            self._worker = threading.Thread(target=self._run_chat, args=(text, context, think, agent), daemon=True)
             self._worker.start()
         self.turn.wait_until_paused(45)
         return self.state_payload()
 
-    def _run_chat(self, text: str, context: str = "", think: bool = False) -> None:
+    def _run_chat(self, text: str, context: str = "", think: bool = False, agent: bool = False) -> None:
         try:
-            self.assistant.respond(text, self.ui, context, think)
+            self.assistant.respond(text, self.ui, context, think, agent)
         except ProviderError as exc:
             self._fail(str(exc), exc.hint)
             return
@@ -302,6 +335,41 @@ class WebApp:
             self.turn.pending = None
             self.turn.error = ""
             self.turn.hint = ""
+            self.turn.steps = []
+        return self.state_payload()
+
+    def open_session(self, session_id: int) -> dict:
+        with self.turn.cv:
+            if self.turn.status in {"running", "confirm"}:
+                return {"error": "Wait for the current reply to finish."}
+            if self.db.get_session(session_id) is None:
+                return {"error": "That conversation was not found."}
+            self.settings["last_session_id"] = session_id
+            save_settings(self.settings)
+            self.state.conversation = Conversation(self.db, session_id)
+            self.turn.status = "idle"
+            self.turn.reply = ""
+            self.turn.thinking = ""
+            self.turn.notices = []
+            self.turn.outputs = []
+            self.turn.steps = []
+            self.turn.pending = None
+            self.turn.error = ""
+            self.turn.hint = ""
+        return self.state_payload()
+
+    def rename_session(self, session_id: int, title: str) -> dict:
+        if self.db.get_session(session_id) is None:
+            return {"error": "That conversation was not found."}
+        self.db.rename_session(session_id, title)
+        return self.state_payload()
+
+    def set_cloud_model(self, model: str) -> dict:
+        chosen = model.strip()
+        if chosen not in CLOUD_MODELS:
+            return self.state_payload() | {"error": "That model is not available."}
+        self.settings["cloud_model"] = chosen
+        save_settings(self.settings)
         return self.state_payload()
 
     def close(self) -> None:
@@ -368,6 +436,7 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                         context,
                         bool(payload.get("think")),
                         str(payload.get("image") or ""),
+                        bool(payload.get("agent")),
                     )
                 )
                 return
@@ -379,6 +448,15 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/api/new":
                 self._send_json(app.new_chat())
+                return
+            if path == "/api/session/open":
+                self._send_json(app.open_session(_session_id(payload)))
+                return
+            if path == "/api/session":
+                self._send_json(app.rename_session(_session_id(payload), str(payload.get("title") or "")))
+                return
+            if path == "/api/model":
+                self._send_json(app.set_cloud_model(str(payload.get("model") or "")))
                 return
             self._send_json({"error": "That resource was not found."}, status=404)
 

@@ -86,6 +86,17 @@ class ProviderSpec:
     extra_headers: dict[str, str] = field(default_factory=dict)
 
 
+CLOUD_MODELS = ("qwen/qwen3.8-27b",)
+
+
+def cloud_model_name(settings: dict) -> str:
+    """The cloud model used for answers. The key stays in the environment."""
+    chosen = str(settings.get("cloud_model") or "").strip()
+    if chosen in CLOUD_MODELS:
+        return chosen
+    return CLOUD_MODELS[0]
+
+
 PROVIDERS: dict[str, ProviderSpec] = {
     "nexus": ProviderSpec(
         id="nexus",

@@ -6,14 +6,20 @@ type Turn = {
   thinking: string;
   notices: { kind: string; text: string }[];
   outputs: { title: string; text: string }[];
+  steps: { phase: string; text: string; status: string }[];
   pending: { title: string; detail: string; allow_all: boolean } | null;
   error: string;
   hint: string;
 };
 
+type SessionItem = { id: number; title: string; messages: number };
+
 type State = {
   provider: string;
   model: string;
+  models?: string[];
+  session_id?: number;
+  sessions?: SessionItem[];
   messages: { role: string; content: string }[];
   turn: Turn;
   error?: string;
@@ -27,6 +33,7 @@ const emptyTurn: Turn = {
   thinking: "",
   notices: [],
   outputs: [],
+  steps: [],
   pending: null,
   error: "",
   hint: "",
@@ -73,15 +80,62 @@ function compressImage(image: CanvasImageSource, width: number, height: number) 
   return url.length <= 320000 ? url : "";
 }
 
-function MessageBody({ content }: { content: string }) {
+function CodeBlock({ language, code }: { language: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <pre className="codeblock">
+      <span>
+        {language || "code"}
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard.writeText(code).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1200);
+            }).catch(() => setCopied(false));
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </span>
+      <code>{code.replace(/\n$/, "")}</code>
+    </pre>
+  );
+}
+
+function RichText({ text }: { text: string }) {
+  const chunks = text.split("```");
+  return (
+    <>
+      {chunks.map((chunk, index) => {
+        if (index % 2 === 1) {
+          const breakAt = chunk.indexOf("\n");
+          const language = breakAt === -1 ? "" : chunk.slice(0, breakAt).trim();
+          const code = breakAt === -1 ? chunk : chunk.slice(breakAt + 1);
+          return <CodeBlock key={index} language={language} code={code} />;
+        }
+        return chunk.split(/\n{2,}/).filter(Boolean).map((paragraph, paragraphIndex) => (
+          <p key={`${index}-${paragraphIndex}`}>
+            {paragraph.split(/(`[^`]+`)/).map((part, partIndex) =>
+              part.startsWith("`") && part.endsWith("`") ? <code key={partIndex}>{part.slice(1, -1)}</code> : part.replace(/\*\*/g, ""),
+            )}
+          </p>
+        ));
+      })}
+    </>
+  );
+}
+
+function MessageBody({ content, rich }: { content: string; rich?: boolean }) {
   const photo = content.match(photoMark);
   const text = content.replace(photoMark, "").trim();
   const preview = previewLink(text);
   const picture = photo ? <img className="shot" alt="Photo sent to NEXUS" src={photo[1]} /> : null;
+  const show = (value: string) => (rich ? <RichText text={value} /> : <p>{value}</p>);
   if (!preview) {
     return (
       <>
-        {text ? <p>{text}</p> : null}
+        {text ? show(text) : null}
         {picture}
       </>
     );
@@ -125,6 +179,8 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   const [waiting, setWaiting] = useState(false);
   const [thinkingNow, setThinkingNow] = useState(false);
   const [think, setThink] = useState(() => localStorage.getItem("nexus-think") === "1");
+  const [agent, setAgent] = useState(() => localStorage.getItem("nexus-agent") === "1");
+  const [titleDraft, setTitleDraft] = useState("");
   const [thoughts, setThoughts] = useState<Record<number, string>>({});
   const [photo, setPhoto] = useState("");
   const [photoError, setPhotoError] = useState("");
@@ -141,6 +197,11 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
       if (response.ok) setState(await response.json());
     });
   }, []);
+
+  useEffect(() => {
+    const current = (state?.sessions || []).find((item) => item.id === state?.session_id);
+    setTitleDraft(current?.title || "");
+  }, [state?.session_id]);
 
   function updateContent(content: string) {
     setTabs((current) => current.map((item) => (item.path === active ? { ...item, content } : item)));
@@ -257,6 +318,28 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     image.src = url;
   }
 
+  async function watch(request: Promise<Response>) {
+    let finished = false;
+    const result = request.then(async (response) => {
+      finished = true;
+      return response.json();
+    });
+    while (!finished) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (finished) break;
+      try {
+        const snapshot = await (await api("/api/turn")).json();
+        setState(snapshot);
+        rememberThought(snapshot);
+      } catch {
+        break;
+      }
+    }
+    const data = await result;
+    if (data?.turn) await follow(data);
+    return data;
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
@@ -267,21 +350,21 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
     setBusy(true);
     setWaiting(true);
     setThinkingNow(think);
-    const body: { message: string; think: boolean; image?: string; file?: { path: string; content: string } } = {
+    const body: { message: string; think: boolean; agent: boolean; image?: string; file?: { path: string; content: string } } = {
       message: text,
       think,
+      agent,
     };
     if (sentPhoto) body.image = sentPhoto;
     if (tab) body.file = { path: tab.path, content: tab.content.slice(0, 12000) };
     try {
-      const data = await (await api("/api/chat", body)).json();
+      const data = await watch(api("/api/chat", body));
       if (data.error && !data.turn) {
         setPhoto(sentPhoto);
         setPhotoError(data.error);
         setBusy(false);
         return;
       }
-      await follow(data);
     } catch {
       setPhoto(sentPhoto);
       setBusy(false);
@@ -293,7 +376,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
 
   async function choose(choice: string) {
     setBusy(true);
-    await follow(await (await api("/api/confirm", { choice })).json());
+    await watch(api("/api/confirm", { choice }));
   }
 
   const turn = state?.turn || emptyTurn;
@@ -379,6 +462,19 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           <em>{tab ? tab.name : "No file"}</em>
           <button
             type="button"
+            className={agent ? "mode on" : "mode"}
+            aria-pressed={agent}
+            title="Let NEXUS plan, use tools, and check the result"
+            onClick={() => {
+              const next = !agent;
+              setAgent(next);
+              localStorage.setItem("nexus-agent", next ? "1" : "0");
+            }}
+          >
+            Agent
+          </button>
+          <button
+            type="button"
             className={think ? "think on" : "think"}
             aria-pressed={think}
             title="Show how NEXUS reaches the answer"
@@ -401,6 +497,50 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
             New
           </button>
         </header>
+        <div className="chat-body">
+        <aside className="sessions">
+          <p>Conversations</p>
+          <input
+            aria-label="Conversation name"
+            value={titleDraft}
+            onChange={(event) => setTitleDraft(event.target.value)}
+            onBlur={async () => {
+              const title = titleDraft.trim();
+              if (!state?.session_id || !title) return;
+              setState(await (await api("/api/session", { id: state.session_id, title })).json());
+            }}
+          />
+          {(state?.sessions || []).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={item.id === state?.session_id ? "on" : ""}
+              disabled={busy}
+              onClick={async () => {
+                if (item.id === state?.session_id) return;
+                setThoughts({});
+                setState(await (await api("/api/session/open", { id: item.id })).json());
+              }}
+            >
+              {item.title}
+            </button>
+          ))}
+          <label>
+            Model
+            <select
+              value={state?.model || ""}
+              disabled={busy}
+              onChange={async (event) => {
+                setState(await (await api("/api/model", { model: event.target.value })).json());
+              }}
+            >
+              {(state?.models || [state?.model || "qwen/qwen3.8-27b"]).map((model) => (
+                <option key={model} value={model}>{model}</option>
+              ))}
+            </select>
+          </label>
+        </aside>
+        <div className="chat-main">
         <div className="log" ref={logRef}>
           {messages.length === 0 && turn.status === "idle" ? (
             <p className="tree-note">Ask a question, take a photo, or ask NEXUS to build or change a program. It asks before it saves a file.</p>
@@ -414,7 +554,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
                 </details>
               ) : null}
               <span>{item.role === "user" ? "YOU" : "NEXUS"}</span>
-              <MessageBody content={item.content} />
+              <MessageBody content={item.content} rich={item.role === "assistant"} />
             </article>
           ))}
           {thinkingNow ? (
@@ -428,11 +568,20 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           {turn.reply && messages.at(-1)?.content !== turn.reply ? (
             <article className="assistant">
               <span>NEXUS</span>
-              <MessageBody content={turn.reply} />
+              <MessageBody content={turn.reply} rich />
             </article>
           ) : null}
           {turn.error ? <p className="error">{turn.hint ? `${turn.error} ${turn.hint}` : turn.error}</p> : null}
         </div>
+        {turn.steps?.length ? (
+          <ol className="steps">
+            {turn.steps.map((step, index) => (
+              <li key={`${step.phase}-${index}`} className={step.status === "failed" ? "failed" : ""}>
+                <b>{step.phase}</b> {step.text}
+              </li>
+            ))}
+          </ol>
+        ) : null}
         {photo ? (
           <div className="photo-preview">
             <img alt="Photo ready to send" src={photo} />
@@ -464,6 +613,8 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           </button>
         </form>
         {busy && !turn.pending ? <p className="wait-note">NEXUS is answering. Send turns back on when it finishes.</p> : null}
+        </div>
+        </div>
       </section>
       {cameraOn ? (
         <div className="modal">
