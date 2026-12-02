@@ -250,7 +250,16 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
   canvas {{ display: block; width: min(100%, 520px); margin: 8px auto 16px; background: #101826; border-radius: 24px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.35); }}
   .row {{ display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }}
   .card {{ background: rgba(16,24,36,.72); backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: 22px; padding: 18px; margin-top: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.2); }}
+  .hero {{ display: grid; gap: 8px; padding: 12px 0 8px; }}
+  .hero h2 {{ margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: .92; }}
+  .kicker {{ width: fit-content; margin: 0; padding: 6px 12px; border-radius: 999px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-size: 12px; font-weight: 700; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }}
+  .grid3, .stats {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }}
+  .chip {{ display: inline-block; margin-left: 8px; padding: 3px 8px; border-radius: 999px; font-size: 12px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }}
+  .bar {{ height: 8px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }}
+  .bar span {{ display: block; height: 100%; width: var(--n); background: var(--accent); }}
+  footer {{ display: flex; justify-content: space-between; gap: 12px; padding: 18px 22px 32px; color: var(--muted); border-top: 1px solid var(--line); }}
   #score, #clock, #screen {{ font-size: 40px; font-weight: 750; letter-spacing: -.05em; color: var(--ink); }}
+  @media (max-width: 700px) {{ .grid3, .stats {{ grid-template-columns: 1fr; }} }}
   {extra}
 </style>
 </head>
@@ -259,6 +268,7 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
 <main>
 {body}
 </main>
+<footer><span>Made with NEXUS</span><span>Open, click, and add to this page</span></footer>
 <script>
 {script}
 </script>
@@ -494,15 +504,23 @@ draw();
 
 
 def _todo(_title: str, _request: str) -> tuple[str, str, str]:
-    body = '<div class="row"><input id="text" placeholder="Add something"><button id="add">Add</button></div><div id="list"></div>'
+    body = """
+<section class="hero"><p class="kicker">List</p><h2>Tasks</h2><p id="count">Nothing yet</p></section>
+<section class="card"><div class="row"><button id="open" type="button">Open</button><button id="done" type="button">Done</button><button id="all" type="button">All</button></div>
+<div class="row"><input id="text" placeholder="Add something"><button id="add">Add</button></div><div id="list"></div></section>
+"""
     script = """
 const key = "nexus-todo";
-let items = JSON.parse(localStorage.getItem(key) || "[]");
+let items = JSON.parse(localStorage.getItem(key) || "null");
+if (!Array.isArray(items)) items = [{text: "Plan the first step", done: false}, {text: "Check it off", done: false}];
+let filter = "all";
 const list = document.getElementById("list");
 function save() { localStorage.setItem(key, JSON.stringify(items)); draw(); }
 function draw() {
   list.innerHTML = "";
-  items.forEach((item, index) => {
+  const shown = items.filter((item) => filter === "all" || (filter === "done" ? item.done : !item.done));
+  shown.forEach((item) => {
+    const index = items.indexOf(item);
     const row = document.createElement("div");
     row.className = "card";
     const button = document.createElement("button");
@@ -514,7 +532,13 @@ function draw() {
     row.append(item.text + " ", button, " ", remove);
     list.appendChild(row);
   });
+  const left = items.filter((item) => !item.done).length;
+  document.getElementById("count").textContent = left + " still open";
+  document.getElementById("state").textContent = left ? "In progress" : "Clear";
 }
+document.getElementById("open").onclick = () => { filter = "open"; draw(); };
+document.getElementById("done").onclick = () => { filter = "done"; draw(); };
+document.getElementById("all").onclick = () => { filter = "all"; draw(); };
 document.getElementById("add").onclick = () => {
   const text = document.getElementById("text").value.trim();
   if (!text) return;
@@ -701,101 +725,236 @@ def _ad(title: str, request: str) -> tuple[str, str, str]:
     return body, "", extra
 
 
-def _site(title: str, request: str) -> tuple[str, str, str]:
+def _sections(title: str) -> list[tuple[str, str]]:
+    stop = {
+        "a", "an", "the", "me", "my", "for", "and", "with", "app", "application", "page",
+        "website", "program", "tool", "please", "some", "small", "simple", "new",
+    }
+    words = [word.capitalize() for word in re.findall(r"[A-Za-z0-9]+", title) if word.lower() not in stop][:3]
+    fillers = ["Overview", "Details", "Next"]
+    while len(words) < 3:
+        words.append(fillers[len(words)])
+    notes = (
+        "The part someone sees first.",
+        "The details that make it useful.",
+        "A place to add what comes next.",
+    )
+    return list(zip(words, notes))
+
+
+def _site(title: str, _request: str) -> tuple[str, str, str]:
+    sections = _sections(title)
+    cards = "".join(
+        f'<article class="card"><h3>{_esc(name)}</h3><p>{_esc(note)}</p></article>'
+        for name, note in sections
+    )
     body = f"""
-<section class="card"><h2>{_esc(title)}</h2><p>{_esc(request.strip())}</p></section>
-<section class="row">
-  <article class="card"><h3>Start</h3><p>Open with the main idea and say who it is for.</p></article>
-  <article class="card"><h3>Make</h3><p>Show the part someone can try, play, or use.</p></article>
-  <article class="card"><h3>Keep</h3><p>Leave a next step so the page can grow.</p></article>
+<section class="hero">
+  <p class="kicker">Open</p>
+  <h2>{_esc(title)}</h2>
+  <p>A full page with a start, the main parts, and a way to leave a note.</p>
+  <div class="row"><a href="#parts">See the parts</a><a href="#note">Leave a note</a></div>
+</section>
+<section class="grid3" id="parts">{cards}</section>
+<section class="card" id="note">
+  <h2>Leave a note</h2>
+  <p>This stays in the browser on this computer.</p>
+  <div class="row"><input id="text" placeholder="Write a note"><button id="add">Save</button></div>
+  <div id="list"></div>
 </section>
 """
-    return body, "document.getElementById('state').textContent = 'Made with NEXUS';", ""
+    script = """
+document.getElementById("state").textContent = "Ready";
+const key = "nexus-site";
+let notes = JSON.parse(localStorage.getItem(key) || "[]");
+function draw() {
+  const list = document.getElementById("list");
+  list.innerHTML = "";
+  notes.forEach((note) => {
+    const line = document.createElement("p");
+    line.textContent = note;
+    list.appendChild(line);
+  });
+}
+document.getElementById("add").onclick = () => {
+  const text = document.getElementById("text").value.trim();
+  if (!text) return;
+  notes.unshift(text);
+  localStorage.setItem(key, JSON.stringify(notes.slice(0, 12)));
+  document.getElementById("text").value = "";
+  draw();
+};
+draw();
+"""
+    extra = "a { color: #071016; background: var(--accent); text-decoration: none; border-radius: 999px; padding: 11px 16px; font-weight: 700; } main { max-width: 1040px; }"
+    return body, script, extra
 
 
 def _dashboard(title: str, request: str) -> tuple[str, str, str]:
     request = _normalize(request)
     school = bool(re.search(r"\b(school|class|homework|student|teacher)\b", request, re.IGNORECASE))
     if school:
-        cards = (("Classes", "4"), ("Due today", "2"), ("Average", "88"))
-        rows = (("Math", "9:00"), ("Science", "10:30"), ("English", "1:00"))
+        cards = (("Classes", "4"), ("Due today", "2"), ("Average", "88"), ("Attendance", "96%"))
+        rows = (
+            ("Math", "9:00", "Room 12"),
+            ("Science", "10:30", "Lab"),
+            ("English", "1:00", "Room 4"),
+            ("History", "2:15", "Room 8"),
+        )
         heading = "Today"
-        items = ("Essay draft", "Lab report")
+        items = (("Essay draft", "Due today"), ("Lab report", "Due today"), ("Read chapter 4", "Tomorrow"))
+        grades = (("Math", "92"), ("Science", "85"), ("English", "88"))
+        notes = ("Essay draft is due before English.", "Lab kits are on the science bench.", "Club photos go up Friday.")
         placeholder = "Add an assignment"
     else:
-        cards = (("Open", "12"), ("Done", "7"), ("Waiting", "3"))
-        rows = (("Review", "Today"), ("Update", "This week"), ("Share", "Friday"))
-        heading = _esc(title)
-        items = ("New update", "Follow up")
+        cards = (("Open", "12"), ("Done", "7"), ("Waiting", "3"), ("This week", "5"))
+        rows = (
+            ("Review", "Today", "Needs a look"),
+            ("Update", "This week", "In progress"),
+            ("Share", "Friday", "Ready to send"),
+        )
+        heading = title
+        items = (("New update", "Today"), ("Follow up", "Waiting"), ("Check the notes", "Open"))
+        grades = (("Review", "80%"), ("Update", "45%"), ("Share", "20%"))
+        notes = ("The first item is ready to review.", "Two items are still waiting.", "Friday is the next share.")
         placeholder = "Add an update"
     stats = "".join(
         f'<article class="card stat"><span>{_esc(label)}</span><strong>{_esc(value)}</strong></article>'
         for label, value in cards
     )
-    schedule = "".join(f"<p><b>{_esc(name)}</b> · {_esc(when)}</p>" for name, when in rows)
-    listing = "".join(f"<p>{_esc(item)}</p>" for item in items)
+    schedule = "".join(
+        f'<p><b>{_esc(name)}</b> · {_esc(when)}<span class="chip">{_esc(where)}</span></p>'
+        for name, when, where in rows
+    )
+    listing = "".join(
+        f'<p data-item="1"><b>{_esc(item)}</b><span class="chip">{_esc(when)}</span></p>'
+        for item, when in items
+    )
+    progress = "".join(
+        f'<p><b>{_esc(name)}</b> {_esc(value)}</p><div class="bar"><span style="--n:{_esc(value if str(value).endswith("%") else value + "%")}"></span></div>'
+        for name, value in grades
+    )
+    news = "".join(f"<p>{_esc(note)}</p>" for note in notes)
     body = f"""
+<section class="hero">
+  <p class="kicker">Overview</p>
+  <h2>{_esc(heading)}</h2>
+  <p>Numbers, the schedule, work that is waiting, and a short list of news.</p>
+</section>
 <section class="stats">{stats}</section>
 <section class="dash">
-  <article class="card"><h2>{heading}</h2>{schedule}</article>
+  <article class="card"><h2>Schedule</h2>{schedule}</article>
   <article class="card"><h2>To do</h2><div id="list">{listing}</div>
     <div class="row"><input id="text" placeholder="{placeholder}"><button id="add">Add</button></div>
   </article>
 </section>
+<section class="grid3">
+  <article class="card"><h2>Progress</h2>{progress}</article>
+  <article class="card"><h2>News</h2>{news}</article>
+  <article class="card"><h2>Focus</h2><p>Finish the items marked due, then add anything that is missing.</p><p id="focus"></p></article>
+</section>
 """
     script = """
 document.getElementById("state").textContent = "Today";
+const list = document.getElementById("list");
+function countOpen() {
+  const open = list.querySelectorAll("p").length;
+  document.getElementById("focus").textContent = open + " items on the list";
+}
 document.getElementById("add").onclick = () => {
   const text = document.getElementById("text").value.trim();
   if (!text) return;
   const line = document.createElement("p");
-  line.textContent = text;
-  document.getElementById("list").appendChild(line);
+  const name = document.createElement("b");
+  name.textContent = text;
+  const chip = document.createElement("span");
+  chip.className = "chip";
+  chip.textContent = "Added";
+  line.append(name, chip);
+  list.appendChild(line);
   document.getElementById("text").value = "";
+  countOpen();
 };
+list.onclick = (event) => {
+  const line = event.target.closest("p");
+  if (!line) return;
+  line.remove();
+  countOpen();
+};
+countOpen();
 """
     extra = (
-        "main { max-width: 1040px; } "
-        ".stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } "
+        "main { max-width: 1100px; } "
+        ".stats { grid-template-columns: repeat(4, 1fr); } "
         ".stat strong { display: block; margin-top: 6px; font-size: 36px; letter-spacing: -.05em; color: var(--ink); } "
         ".stat span { color: var(--muted); font-size: 13px; } "
-        ".dash { display: grid; grid-template-columns: 1.2fr .8fr; gap: 12px; } "
-        ".dash p { margin: 8px 0; } "
-        "@media (max-width: 700px) { .stats, .dash { grid-template-columns: 1fr; } }"
+        ".dash { display: grid; grid-template-columns: 1.15fr .85fr; gap: 12px; } "
+        ".dash p, .grid3 p { margin: 10px 0; } "
+        "@media (max-width: 800px) { .stats, .dash, .grid3 { grid-template-columns: 1fr; } }"
     )
     return body, script, extra
 
 
-def _board(_title: str, request: str) -> tuple[str, str, str]:
-    body = f'<p>{_esc(request.strip())}</p><div class="row"><input id="text" placeholder="Add an item"><button id="add">Add</button></div><div id="list"></div>'
-    script = """
+def _board(title: str, _request: str) -> tuple[str, str, str]:
+    sections = _sections(title)
+    cards = "".join(
+        f'<article class="card"><p class="kicker">{index + 1:02d}</p><h3>{_esc(name)}</h3><p>{_esc(note)}</p></article>'
+        for index, (name, note) in enumerate(sections)
+    )
+    seed = json.dumps([name for name, _note in sections])
+    body = f"""
+<section class="hero">
+  <p class="kicker">Working page</p>
+  <h2>{_esc(title)}</h2>
+  <p>Three parts are already here. Add your own, or remove one by clicking it.</p>
+</section>
+<section class="grid3">{cards}</section>
+<section class="dash">
+  <article class="card">
+    <h2>Items</h2>
+    <div id="list"></div>
+    <div class="row"><input id="text" placeholder="Add an item"><button id="add">Add</button></div>
+  </article>
+  <article class="card">
+    <h2>How to use it</h2>
+    <p>Start with the first card, then fill the list with the real names.</p>
+    <p>Items stay in this browser after you add them.</p>
+    <div class="bar"><span id="meter" style="--n:33%"></span></div>
+  </article>
+</section>
+"""
+    script = f"""
 const key = "nexus-board";
-let items = JSON.parse(localStorage.getItem(key) || "[]");
-function draw() {
+let items = JSON.parse(localStorage.getItem(key) || "null");
+if (!Array.isArray(items) || !items.length) items = {seed};
+function draw() {{
   const list = document.getElementById("list");
   list.innerHTML = "";
-  items.forEach((item, index) => {
-    const row = document.createElement("div");
-    row.className = "card";
+  items.forEach((item, index) => {{
+    const row = document.createElement("p");
+    const name = document.createElement("b");
+    name.textContent = item;
     const button = document.createElement("button");
     button.textContent = "Remove";
-    button.onclick = () => { items.splice(index, 1); localStorage.setItem(key, JSON.stringify(items)); draw(); };
-    row.append(item, " ", button);
+    button.onclick = () => {{ items.splice(index, 1); localStorage.setItem(key, JSON.stringify(items)); draw(); }};
+    row.append(name, " ", button);
     list.appendChild(row);
-  });
-  document.getElementById("state").textContent = items.length + " items";
-}
-document.getElementById("add").onclick = () => {
+  }});
+  document.getElementById("state").textContent = items.length ? "Ready" : "Empty";
+  document.getElementById("meter").style.setProperty("--n", Math.min(100, items.length * 20) + "%");
+}}
+document.getElementById("add").onclick = () => {{
   const text = document.getElementById("text").value.trim();
   if (!text) return;
   items.push(text);
   document.getElementById("text").value = "";
   localStorage.setItem(key, JSON.stringify(items));
   draw();
-};
+}};
 draw();
 """
-    return body, script, ""
+    extra = "main { max-width: 1040px; } .dash { display: grid; grid-template-columns: 1.2fr .8fr; gap: 12px; } @media (max-width: 800px) { .dash { grid-template-columns: 1fr; } }"
+    return body, script, extra
 
 
 def _python_program(title: str, kind: str) -> str:

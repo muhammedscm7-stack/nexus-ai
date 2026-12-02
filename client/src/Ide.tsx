@@ -12,14 +12,11 @@ type Turn = {
   hint: string;
 };
 
-type SessionItem = { id: number; title: string; messages: number };
-
 type State = {
   provider: string;
   model: string;
   models?: string[];
   session_id?: number;
-  sessions?: SessionItem[];
   messages: { role: string; content: string }[];
   turn: Turn;
   error?: string;
@@ -180,7 +177,6 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   const [thinkingNow, setThinkingNow] = useState(false);
   const [think, setThink] = useState(() => localStorage.getItem("nexus-think") === "1");
   const [agent, setAgent] = useState(() => localStorage.getItem("nexus-agent") === "1");
-  const [titleDraft, setTitleDraft] = useState("");
   const [thoughts, setThoughts] = useState<Record<number, string>>({});
   const [photo, setPhoto] = useState("");
   const [photoError, setPhotoError] = useState("");
@@ -197,11 +193,6 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
       if (response.ok) setState(await response.json());
     });
   }, []);
-
-  useEffect(() => {
-    const current = (state?.sessions || []).find((item) => item.id === state?.session_id);
-    setTitleDraft(current?.title || "");
-  }, [state?.session_id]);
 
   function updateContent(content: string) {
     setTabs((current) => current.map((item) => (item.path === active ? { ...item, content } : item)));
@@ -498,48 +489,6 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
           </button>
         </header>
         <div className="chat-body">
-        <aside className="sessions">
-          <p>Conversations</p>
-          <input
-            aria-label="Conversation name"
-            value={titleDraft}
-            onChange={(event) => setTitleDraft(event.target.value)}
-            onBlur={async () => {
-              const title = titleDraft.trim();
-              if (!state?.session_id || !title) return;
-              setState(await (await api("/api/session", { id: state.session_id, title })).json());
-            }}
-          />
-          {(state?.sessions || []).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={item.id === state?.session_id ? "on" : ""}
-              disabled={busy}
-              onClick={async () => {
-                if (item.id === state?.session_id) return;
-                setThoughts({});
-                setState(await (await api("/api/session/open", { id: item.id })).json());
-              }}
-            >
-              {item.title}
-            </button>
-          ))}
-          <label>
-            Model
-            <select
-              value={state?.model || ""}
-              disabled={busy}
-              onChange={async (event) => {
-                setState(await (await api("/api/model", { model: event.target.value })).json());
-              }}
-            >
-              {(state?.models || [state?.model || "qwen/qwen3.8-27b"]).map((model) => (
-                <option key={model} value={model}>{model}</option>
-              ))}
-            </select>
-          </label>
-        </aside>
         <div className="chat-main">
         <div className="log" ref={logRef}>
           {messages.length === 0 && turn.status === "idle" ? (

@@ -124,7 +124,7 @@ python -m web.server
 
 Open http://127.0.0.1:4000 and sign in. The password is written to `data/sign-in.txt` the first time the server starts. Leave that window open.
 
-The chat has a conversation list. Rename the current conversation in the name box, or open an older one. **New** starts another conversation. **Agent** makes NEXUS plan a task, use a tool when one is needed, and show Think, Act, Observe, and Verify. **Think** shows how an answer was chosen. Replies can include Markdown and a Copy button on code blocks. The model list uses the key already stored in `.env` or `NEXUS_API_KEY`. The key is not shown in the page.
+**New** starts another conversation. **Agent** makes NEXUS plan a task, use a tool when one is needed, and show Think, Act, Observe, and Verify. **Think** shows how an answer was chosen. Replies can include Markdown and a Copy button on code blocks. The key already stored in `.env` or `NEXUS_API_KEY` is used for answers. The key is not shown in the page.
 
 Built pages, photos, and file confirmation stay in the same chat. A game, ad, poster, or dashboard is still one page you allow before it is saved. A program NEXUS changes is saved in the NEXUS folder on the Desktop, after you allow it.
 

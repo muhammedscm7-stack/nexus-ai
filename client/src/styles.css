@@ -193,11 +193,6 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; }
 .chatpane header button.mode { margin-left: auto; }
 .chatpane header button.mode.on, .chatpane header button.think.on { color: var(--accent); border-color: rgba(62, 200, 224, 0.7); }
 .chat-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.sessions { display: flex; flex-direction: row; align-items: center; gap: 8px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-.sessions p, .sessions label { margin: 0; color: var(--muted); font-size: 12px; flex: 0 0 auto; }
-.sessions button, .sessions input, .sessions select { width: auto; max-width: 150px; min-width: 0; text-align: left; background: transparent; color: var(--text); border: 1px solid var(--line); padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sessions button.on { color: var(--accent); border-color: rgba(62, 200, 224, 0.7); }
-.sessions label { display: flex; align-items: center; gap: 6px; }
 .chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; }
 .chatpane .log { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .steps { list-style: none; margin: 0; padding: 8px 14px; display: grid; gap: 4px; border-top: 1px solid var(--line); }
