@@ -102,8 +102,8 @@ def build_reply(text: str, home: Path | None = None) -> str | None:
     if not is_project_request(text):
         return None
     cleaned = _normalize(text)
-    title = _title(cleaned)
     kind = _kind(cleaned)
+    title = _display_title(_title(cleaned), kind)
     accent = _ACCENTS[sum(ord(char) for char in title) % len(_ACCENTS)]
     python = bool(re.search(r"\bpython\b", text, re.IGNORECASE)) and kind in {"calculator", "todo", "notes", "quiz", "board"}
     if python:
@@ -140,6 +140,38 @@ def project_followup(tool_text: str) -> str:
     return f"It's ready. Open this file in your browser:\n{path}"
 
 
+_FILLER = {
+    "a", "an", "the", "me", "my", "for", "and", "with", "about", "please", "some", "just",
+    "simple", "basic", "small", "little", "nice", "cool", "modern", "new", "good",
+}
+_PLAIN = {
+    "website", "websites", "site", "sites", "webpage", "webpages", "page", "pages", "web",
+    "app", "apps", "application", "applications", "program", "programs",
+}
+_NAMES = (
+    "Northline",
+    "Brightfield",
+    "Harbor Lane",
+    "Kindred",
+    "Paper Pine",
+    "Little Orbit",
+    "Golden Hour",
+    "Studio Meadow",
+    "Open Window",
+    "Blue Finch",
+    "Copper Lane",
+    "Soft Landing",
+    "Morning Post",
+    "Field Note",
+    "Clearwater",
+    "Juniper",
+    "Halcyon",
+    "Willow",
+    "Lumen",
+    "Driftwood",
+)
+
+
 def _title(text: str) -> str:
     cleaned = re.sub(
         r"(?i)^(please\s+)?(can you\s+|could you\s+|i want you to\s+|i want\s+)?"
@@ -149,6 +181,20 @@ def _title(text: str) -> str:
     )
     cleaned = cleaned.strip(" .!?")
     return cleaned[:72] or "NEXUS project"
+
+
+def _invented_name(text: str) -> str:
+    return _NAMES[sum(ord(char) for char in text.lower()) % len(_NAMES)]
+
+
+def _display_title(title: str, kind: str) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", title)
+    specific = [word for word in words if word.lower() not in _FILLER and word.lower() not in _PLAIN]
+    if kind == "site" and specific:
+        return " ".join(word.capitalize() for word in specific[:4])
+    if not specific:
+        return _invented_name(title)
+    return title
 
 
 def _kind(text: str) -> str:

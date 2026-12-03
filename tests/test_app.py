@@ -277,6 +277,10 @@ class SafetyTests(IsolatedCase):
         assert poster is not None
         self.assertIn(".poster h2", poster)
         self.assertNotIn("ad-visual", poster)
+        website = build_reply("make me a simple website", self.home)
+        assert website is not None
+        self.assertNotIn("simple website", website.lower())
+        self.assertIn("<h1>", website)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
 
     def test_editor_lists_a_folder_and_explains_the_open_file(self) -> None:
