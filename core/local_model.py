@@ -7,6 +7,7 @@ import asyncio
 import operator
 import re
 import threading
+import time
 from pathlib import Path
 
 from config import ROOT
@@ -615,7 +616,7 @@ def _post_chat(
     import httpx
 
     url = brain["base_url"].rstrip("/") + "/chat/completions"
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             response = httpx.post(url, headers=headers, json=body, timeout=timeout)
             response.raise_for_status()
@@ -628,10 +629,19 @@ def _post_chat(
             if text:
                 return text, reasoning if think else ""
         except Exception as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", "")
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", "")
             print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
-        if attempt == 0:
-            continue
+            if attempt >= 2 or (status != 429 and attempt >= 1):
+                break
+            if status == 429:
+                delay = 2.0
+                header = getattr(response, "headers", {}).get("retry-after", "")
+                try:
+                    delay = float(header)
+                except (TypeError, ValueError):
+                    delay = 2.0
+                time.sleep(min(max(delay, 1.0), 8.0))
     return None, ""
 
 

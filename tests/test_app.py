@@ -713,6 +713,43 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("loyal pet", poem)
         self.assertNotIn("<nexus_tool>", poem)
 
+    def test_a_busy_answer_service_is_tried_again(self) -> None:
+        import time
+
+        import httpx
+
+        from core.local_model import builtin_reply
+
+        calls = {"count": 0}
+
+        class Ok:
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return {"choices": [{"message": {"content": "A business sells a product or a service."}}]}
+
+        def post(url, headers, json, timeout):  # noqa: A002
+            calls["count"] += 1
+            if calls["count"] == 1:
+                request = httpx.Request("POST", url)
+                response = httpx.Response(429, headers={"retry-after": "0"}, request=request)
+                raise httpx.HTTPStatusError("busy", request=request, response=response)
+            return Ok()
+
+        previous_post = httpx.post
+        previous_sleep = time.sleep
+        httpx.post = post
+        time.sleep = lambda *_args, **_kwargs: None
+        try:
+            reply = builtin_reply([{"role": "user", "content": "a business"}])
+        finally:
+            httpx.post = previous_post
+            time.sleep = previous_sleep
+        self.assertGreater(calls["count"], 1)
+        self.assertIn("sells a product", reply)
+        self.assertNotIn("could not answer", reply.lower())
+
     def test_thinking_explains_a_calculation(self) -> None:
         from core.local_model import answer_question
 
