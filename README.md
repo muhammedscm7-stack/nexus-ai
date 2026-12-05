@@ -126,7 +126,29 @@ Open http://127.0.0.1:4000 and sign in. The password is written to `data/sign-in
 
 **New** starts another conversation. **Agent** makes NEXUS plan a task, use a tool when one is needed, and show Think, Act, Observe, and Verify. **Think** shows how an answer was chosen. Replies can include Markdown and a Copy button on code blocks. The key already stored in `.env` or `NEXUS_API_KEY` is used for answers. The key is not shown in the page.
 
-Built pages, photos, and file confirmation stay in the same chat. A game, ad, poster, or dashboard is still one page you allow before it is saved. A program NEXUS changes is saved in the NEXUS folder on the Desktop, after you allow it.
+Built pages, photos, and file confirmation stay in the same chat. A game, ad, poster, or dashboard is still one page you allow before it is saved. A website or program is built in the NEXUS folder on the Desktop, after you allow each file. An HTML file also starts a preview at `http://127.0.0.1` on a free port. Open that address in the browser. The preview listens on this computer only.
+
+## Primary model
+
+NEXUS uses one model for answers and for building software. Set it in `.env`:
+
+```powershell
+NEXUS_API_KEY=your-key-here
+NEXUS_MODEL=qwen/qwen3.8-27b
+NEXUS_BASE_URL=https://api.groq.com/openai/v1
+```
+
+Leave `NEXUS_BASE_URL` empty to use Groq with `NEXUS_API_KEY`. To use a local server instead, leave the cloud key empty and set `NEXUS_LOCAL_BASE_URL` to an OpenAI-compatible address such as `http://127.0.0.1:11434/v1`. That address works on this computer. If another machine or Cursor has to call it, put the server behind a tunnel such as ngrok or Cloudflare Tunnel. Do not expect a bare localhost URL to be reachable from somewhere else.
+
+File tools stay inside the chat workspace, the Desktop NEXUS folder, and the built-pages folder. Commands, writes, and the preview server refuse other paths. Each tool adds a line to `data/agent.log`. The log does not include the API key.
+
+To prepare fine-tuning examples without training inside the editor:
+
+```powershell
+python training/prepare_dataset.py
+```
+
+That writes `training/nexus-tool-examples.jsonl` in the chat fine-tune format. Send that file to the provider that hosts the primary model when you want a fine-tune. NEXUS does not start a training job by itself.
 
 ## Launch
 

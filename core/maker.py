@@ -791,48 +791,53 @@ def _sections(title: str) -> list[tuple[str, str]]:
 def _site(title: str, _request: str) -> tuple[str, str, str]:
     sections = _sections(title)
     cards = "".join(
-        f'<article class="card"><h3>{_esc(name)}</h3><p>{_esc(note)}</p></article>'
+        f'<article class="card"><h3>{_esc(name)}</h3><p>{_esc(note)}</p><button type="button" data-part="{_esc(name)}">Open</button></article>'
         for name, note in sections
     )
     body = f"""
 <section class="hero">
   <p class="kicker">Open</p>
   <h2>{_esc(title)}</h2>
-  <p>A full page with a start, the main parts, and a way to leave a note.</p>
-  <div class="row"><a href="#parts">See the parts</a><a href="#note">Leave a note</a></div>
+  <p>Choose a part, or send a note. Both work on this page.</p>
+  <div class="row"><a href="#parts">See the parts</a><a href="#contact">Contact</a></div>
 </section>
 <section class="grid3" id="parts">{cards}</section>
-<section class="card" id="note">
-  <h2>Leave a note</h2>
-  <p>This stays in the browser on this computer.</p>
-  <div class="row"><input id="text" placeholder="Write a note"><button id="add">Save</button></div>
+<p id="picked">Choose a part.</p>
+<section class="card" id="contact">
+  <h2>Contact</h2>
+  <form id="contact-form">
+    <div class="row"><input id="text" name="name" placeholder="Your name"><button type="submit">Send</button></div>
+  </form>
+  <p id="sent"></p>
   <div id="list"></div>
 </section>
 """
     script = """
 document.getElementById("state").textContent = "Ready";
-const key = "nexus-site";
-let notes = JSON.parse(localStorage.getItem(key) || "[]");
-function draw() {
-  const list = document.getElementById("list");
+const picked = document.getElementById("picked");
+document.querySelectorAll("[data-part]").forEach((button) => {
+  button.onclick = () => {
+    picked.textContent = "Open: " + button.getAttribute("data-part");
+  };
+});
+const notes = [];
+const list = document.getElementById("list");
+document.getElementById("contact-form").onsubmit = (event) => {
+  event.preventDefault();
+  const text = document.getElementById("text").value.trim();
+  if (!text) return;
+  notes.unshift(text);
   list.innerHTML = "";
   notes.forEach((note) => {
     const line = document.createElement("p");
     line.textContent = note;
     list.appendChild(line);
   });
-}
-document.getElementById("add").onclick = () => {
-  const text = document.getElementById("text").value.trim();
-  if (!text) return;
-  notes.unshift(text);
-  localStorage.setItem(key, JSON.stringify(notes.slice(0, 12)));
+  document.getElementById("sent").textContent = "Sent, " + text + ".";
   document.getElementById("text").value = "";
-  draw();
 };
-draw();
 """
-    extra = "a { color: #071016; background: var(--accent); text-decoration: none; border-radius: 999px; padding: 11px 16px; font-weight: 700; } main { max-width: 1040px; }"
+    extra = "a { color: #071016; background: var(--accent); text-decoration: none; border-radius: 999px; padding: 11px 16px; font-weight: 700; } main { max-width: 1040px; } .card button { margin-top: 8px; }"
     return body, script, extra
 
 

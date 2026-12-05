@@ -123,15 +123,16 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
     last = str((messages[-1].get("content") if messages else "") or "")
     if last.startswith("Tool result") and is_project_request(user) and not is_coding_request(user):
         return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
-    if is_coding_request(user):
+    if is_coding_request(user) or _should_build_with_model(user):
         if allow_cloud:
-            coded, thought = _coding_answer(messages, think=think, agent=agent)
+            coded, thought = _coding_answer(messages, think=think, agent=True)
             if coded:
                 return coded, thought if think else ""
-        return (
-            "I can change a program, but the coding model is not available right now. Ask again in a moment.",
-            _note(think, "This asks me to change a program, so I'll use the coding model when it is available."),
-        )
+        if is_coding_request(user):
+            return (
+                "I can change a program, but the coding model is not available right now. Ask again in a moment.",
+                _note(think, "This asks me to change a program, so I'll use the coding model when it is available."),
+            )
     editor = _editor_context(messages)
     if editor and _ABOUT_EDITOR.search(user):
         return _explain_editor(*editor), _note(think, "A file is open in the editor, so I'll describe that file.")
@@ -373,6 +374,19 @@ def _concept_example(name: str) -> str:
     return examples.get(name, "")
 
 
+def _should_build_with_model(text: str) -> bool:
+    """Websites and unnamed apps go to the primary model when one is configured."""
+    from config import brain_config
+    from core.maker import _kind, is_project_request
+
+    if not is_project_request(text):
+        return False
+    if _kind(text) not in {"site", "board"}:
+        return False
+    brain = brain_config()
+    return bool(brain["base_url"] and (brain["key"] or brain["kind"] == "local"))
+
+
 def is_coding_request(text: str) -> bool:
     """True when the user wants a program changed, not a one-page game or poster."""
     from core.maker import _kind
@@ -393,12 +407,12 @@ def is_coding_request(text: str) -> bool:
 
 
 def _coding_answer(messages: list[dict], think: bool = False, agent: bool = False) -> tuple[str | None, str]:
-    """Ask the model to read and change files, one confirmed step at a time."""
-    from config import VERSION, get_api_key, projects_dir
+    """Ask the primary model to read and change files, one confirmed step at a time."""
+    from config import brain_config, projects_dir
     from core.assistant import TOOL_INSTRUCTIONS
 
-    key = get_api_key({"provider": "groq"})
-    if not key:
+    brain = brain_config()
+    if not brain["base_url"] or not (brain["key"] or brain["kind"] == "local"):
         print("NEXUS answer: language model is not configured", flush=True)
         return None, ""
     folder = projects_dir()
@@ -407,8 +421,14 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
         f"Save and edit programs only inside this folder: {folder}. "
         "Read a file before you edit it. Change one file at a time. "
         "For a new program, create a new folder inside that project folder. "
-        "When the user asks you to build, make, create, fix, or change a program, save the file with a tool. "
+        "When the user asks you to build, make, create, fix, or change a program or website, save the files with tools. "
+        "A website needs index.html and can include CSS and JavaScript in the same folder. "
+        "Every button, link, and named feature must work in the page with no server. "
+        "A Contact link must open a form that stays on the page and shows Sent after submit. "
+        "Feature cards must respond to a click. Do not leave a control that does nothing. "
+        "Python, TypeScript, SQL, and shell files belong in that same project folder. "
         "Do not stop after a code block. "
+        "If a tool result includes a Preview URL, put that exact URL in the reply. "
         "If a tool result says the file was written, tell the user the path and stop. "
         "If the user only wants an explanation, reply in prose and do not save a file. "
         "Do not read secrets or .env files. Do not change the NEXUS program itself.\n\n"
@@ -438,38 +458,14 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
         turns.append({"role": role, "content": text[:4000]})
     if not turns:
         return None, ""
-    try:
-        import httpx
-
-        body = {
-            "model": _selected_model(),
-            "messages": [{"role": "system", "content": system}, *turns[-8:]],
-            "temperature": 0.2,
-            "max_tokens": 2200,
-            "reasoning_effort": "low" if think else "none",
-        }
-        if think:
-            body["include_reasoning"] = True
-        response = httpx.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "User-Agent": f"NEXUS-AI/{VERSION}",
-            },
-            json=body,
-            timeout=60.0,
-        )
-        response.raise_for_status()
-        message = response.json()["choices"][0]["message"]
-        text = str(message.get("content") or "").strip()
-        reasoning = str(message.get("reasoning") or "").strip()[:2500]
-        if not text:
-            text = reasoning
-            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
-    except Exception as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", "")
-        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
+    text, reasoning = _post_chat(
+        [{"role": "system", "content": system}, *turns[-8:]],
+        temperature=0.2,
+        max_tokens=2200,
+        timeout=60.0,
+        think=think,
+    )
+    if text is None:
         return None, ""
     if not text:
         return None, ""
@@ -562,12 +558,65 @@ def _snippet_for(lowered: str) -> str:
     return "def main():\n    value = input(\"Enter a value: \")\n    print(value)\n\nif __name__ == \"__main__\":\n    main()"
 
 
-def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
-    """Ask the saved Groq model when the built-in replies do not cover the question."""
-    from config import VERSION, get_api_key
+def _post_chat(
+    messages: list[dict],
+    *,
+    temperature: float,
+    max_tokens: int,
+    timeout: float,
+    think: bool,
+) -> tuple[str | None, str]:
+    """Call the one configured model. Cloud is preferred. A local server is the alternative."""
+    from config import VERSION, brain_config
 
-    key = get_api_key({"provider": "groq"})
-    if not key:
+    brain = brain_config()
+    if not brain["base_url"] or not (brain["key"] or brain["kind"] == "local"):
+        print("NEXUS answer: language model is not configured", flush=True)
+        return None, ""
+    body: dict = {
+        "model": brain["model"],
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if "groq.com" in brain["base_url"]:
+        body["reasoning_effort"] = "low" if think else "none"
+        if think:
+            body["include_reasoning"] = True
+    headers = {"Content-Type": "application/json", "User-Agent": f"NEXUS-AI/{VERSION}"}
+    if brain["key"]:
+        headers["Authorization"] = f"Bearer {brain['key']}"
+    try:
+        import httpx
+
+        response = httpx.post(
+            brain["base_url"].rstrip("/") + "/chat/completions",
+            headers=headers,
+            json=body,
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        message = response.json()["choices"][0]["message"]
+        text = str(message.get("content") or "").strip()
+        reasoning = str(message.get("reasoning") or "").strip()[:2500]
+        if not text:
+            text = reasoning
+            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "")
+        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
+        return None, ""
+    if not text:
+        return None, ""
+    return text, reasoning if think else ""
+
+
+def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
+    """Ask the primary model when the built-in replies do not cover the question."""
+    from config import brain_config
+
+    brain = brain_config()
+    if not brain["base_url"] or not (brain["key"] or brain["kind"] == "local"):
         print("NEXUS answer: language model is not configured", flush=True)
         return None, ""
     photo = _latest_photo(messages)
@@ -603,39 +652,13 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
                 ],
             }
             break
-    try:
-        import httpx
-
-        body = {
-            "model": _selected_model(),
-            "messages": sent,
-            "temperature": 0.4,
-            "max_tokens": 900,
-            "reasoning_effort": "low" if think else "none",
-        }
-        if think:
-            body["include_reasoning"] = True
-        response = httpx.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "User-Agent": f"NEXUS-AI/{VERSION}",
-            },
-            json=body,
-            timeout=60.0 if photo else 45.0,
-        )
-        response.raise_for_status()
-        message = response.json()["choices"][0]["message"]
-        text = str(message.get("content") or "").strip()
-        reasoning = str(message.get("reasoning") or "").strip()[:2500]
-        if not text:
-            text = reasoning
-            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
-    except Exception as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", "")
-        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
-        return None, ""
+    text, reasoning = _post_chat(
+        sent,
+        temperature=0.4,
+        max_tokens=900,
+        timeout=60.0 if photo else 45.0,
+        think=think,
+    )
     if not text:
         return None, ""
     if think and not reasoning:

@@ -142,6 +142,9 @@ class IsolatedCase(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        from tools.preview import stop_preview
+
+        stop_preview()
         self.db.close()
         for key, value in self.previous.items():
             if value is None:
@@ -281,6 +284,35 @@ class SafetyTests(IsolatedCase):
         assert website is not None
         self.assertNotIn("simple website", website.lower())
         self.assertIn("<h1>", website)
+        outside = self.home / "outside" / "note.txt"
+        refused = (
+            "<nexus_tool>\n"
+            + json.dumps({"name": "write_file", "arguments": {"path": str(outside), "content": "no"}})
+            + "\n</nexus_tool>"
+        )
+        assistant, ui, _provider = self.assistant([refused, "I did not write it."], write="yes")
+        assistant.respond("Save that note outside the workspace", ui)
+        self.assertFalse(outside.exists())
+        page = self.workspace / "index.html"
+        page.write_text("<h1>Preview</h1>", encoding="utf-8")
+        from tools.preview import preview_status, start_preview
+
+        url = start_preview(self.workspace, self.workspace)
+        self.assertTrue(url.startswith("http://127.0.0.1:"))
+        self.assertIn(url, preview_status())
+        import urllib.request
+
+        with urllib.request.urlopen(url, timeout=5) as response:
+            self.assertIn(b"Preview", response.read())
+        from tools.page_fix import activate_html
+
+        static = "<html><body><a href=\"#contact\">Contact</a><footer id=\"contact\"></footer></body></html>"
+        fixed = activate_html(static)
+        self.assertIn("<form", fixed)
+        self.assertIn("Sent", fixed)
+        self.assertIn("<script", fixed)
+        scripted = static.replace("</body>", "<script>var ready = 1;</script></body>")
+        self.assertEqual(activate_html(scripted), scripted)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
 
     def test_editor_lists_a_folder_and_explains_the_open_file(self) -> None:

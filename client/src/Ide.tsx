@@ -50,6 +50,8 @@ async function api(url: string, body?: unknown): Promise<Response> {
 }
 
 function previewLink(content: string) {
+  const local = content.match(/https?:\/\/127\.0\.0\.1:\d+\/?/);
+  if (local) return local[0].endsWith("/") ? local[0] : `${local[0]}/`;
   const match = content.match(/\/made\/[a-z0-9-]+\/?/);
   if (!match) return "";
   return match[0].endsWith("/") ? match[0] : `${match[0]}/`;
@@ -148,7 +150,12 @@ function MessageBody({ content, rich }: { content: string; rich?: boolean }) {
         {after}
       </p>
       {picture}
-      <iframe className="preview" title="Built by NEXUS" src={preview} sandbox="allow-scripts" />
+      <iframe
+        className="preview"
+        title="Built by NEXUS"
+        src={preview}
+        sandbox={preview.startsWith("http") ? "allow-scripts allow-forms allow-same-origin" : "allow-scripts allow-forms"}
+      />
     </>
   );
 }

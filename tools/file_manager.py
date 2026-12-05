@@ -78,6 +78,35 @@ def is_internal_data(path: Path) -> bool:
         return False
 
 
+def write_roots(workspace: Path) -> list[Path]:
+    """Folders the agent may create, edit, delete, or serve."""
+    from config import made_dir, projects_dir
+
+    roots: list[Path] = []
+    for folder in (workspace, projects_dir(), made_dir()):
+        try:
+            resolved = folder.resolve()
+        except OSError:
+            continue
+        if resolved not in roots:
+            roots.append(resolved)
+    return roots
+
+
+def in_write_sandbox(path: Path, workspace: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    for root in write_roots(workspace):
+        try:
+            resolved.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def is_app_source(path: Path) -> bool:
     """True for the NEXUS program itself. Built pages under made/ stay writable."""
     from config import ROOT, made_dir

@@ -6,8 +6,9 @@ import asyncio
 import json
 import re
 from collections.abc import Callable
+from pathlib import Path
 
-from config import log_exception, redact
+from config import log_action, log_exception, redact
 from core.ai_provider import AIProvider, build_provider
 from core.conversation import SessionState
 from core.memory import MemoryStore
@@ -17,6 +18,7 @@ from tools.file_manager import (
     create_folder,
     delete_path,
     ensure_not_sensitive,
+    in_write_sandbox,
     is_app_source,
     list_dir,
     preview_text,
@@ -54,6 +56,8 @@ TOOL_ALIASES = {
     "run": "run_command",
     "shell": "run_command",
     "run_command": "run_command",
+    "preview": "preview_server",
+    "preview_server": "preview_server",
     "remember": "remember",
 }
 
@@ -79,7 +83,8 @@ Available tools:
 - create_folder: arguments path.
 - list_dir: arguments path. Use "." for the workspace.
 - delete_path: arguments path. The user must confirm. Never delete a folder that still contains files.
-- run_command: arguments command, and optional cwd and timeout. The user must confirm. One single-line command. The shell does not keep state between commands.
+- run_command: arguments command, and optional cwd and timeout. The user must confirm. One single-line command. The shell does not keep state between commands. cwd must stay inside the workspace.
+- preview_server: arguments action (start, stop, or status), and optional path. Serves a project folder on http://127.0.0.1 only.
 - remember: arguments key and value. Save a useful preference. The user must confirm.
 
 Tool rules:
@@ -332,20 +337,23 @@ class Assistant:
             "list_dir": self._list,
             "delete_path": self._delete,
             "run_command": self._command,
+            "preview_server": self._preview,
             "remember": self._remember,
         }
         handler = handlers.get(name)
         if handler is None:
             return f"Unknown tool: {name}"
         try:
-            return handler(args, ui)
+            result = handler(args, ui)
         except SafetyError as exc:
             ui.notify(str(exc), "error")  # type: ignore[attr-defined]
             return str(exc)
         except Exception as exc:
             log_exception(exc)
             ui.notify("The tool failed before it could finish.", "error")  # type: ignore[attr-defined]
-            return "The tool failed before it could finish."
+            result = "The tool failed before it could finish."
+        log_action(name, result.splitlines()[0] if result else "")
+        return result
 
     def _read(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
@@ -359,8 +367,12 @@ class Assistant:
         content = args.get("content")
         if not isinstance(content, str):
             return "Missing file content."
-        if is_app_source(path):
-            return "That path is part of NEXUS itself. Save the program in the project folder instead."
+        if path.suffix.lower() in {".html", ".htm"}:
+            from tools.page_fix import activate_html
+
+            content = activate_html(content)
+        if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
+            return "That path is outside the NEXUS workspace. Save the program in the project folder instead."
         ensure_not_sensitive(path)
         if path.exists() and path.is_dir():
             raise SafetyError("That path is a folder, not a file.")
@@ -382,12 +394,16 @@ class Assistant:
                 return f"User declined to write {path}."
         write_text(path, content)
         ui.notify(f"Wrote {path}", "success")  # type: ignore[attr-defined]
-        return f"Wrote {path} ({len(content)} characters)."
+        preview = _preview_url(path, self.state.workspace)
+        message = f"Wrote {path} ({len(content)} characters)."
+        if preview:
+            message += f"\nPreview: {preview}"
+        return message
 
     def _edit(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
-        if is_app_source(path):
-            return "That path is part of NEXUS itself. Edit a file in the project folder instead."
+        if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
+            return "That path is outside the NEXUS workspace. Edit a file in the project folder instead."
         original = read_text(path, limit=200_000, allow_truncate=False)
         old = str(args.get("old") or "")
         new = args.get("new")
@@ -411,8 +427,8 @@ class Assistant:
 
     def _mkdir(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
-        if is_app_source(path):
-            return "That path is part of NEXUS itself. Create the folder in the project folder instead."
+        if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
+            return "That path is outside the NEXUS workspace. Create the folder in the project folder instead."
         message = create_folder(path)
         ui.notify(message, "success")  # type: ignore[attr-defined]
         return message
@@ -428,8 +444,8 @@ class Assistant:
     def _delete(self, args: dict, ui: object) -> str:
         path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
         ensure_not_sensitive(path)
-        if is_app_source(path):
-            return "That path is part of NEXUS itself. Nothing there was deleted."
+        if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
+            return "That path is outside the NEXUS workspace. Nothing was deleted."
         if not path.exists():
             raise SafetyError("Nothing exists at that path.")
         if path.is_dir() and any(path.iterdir()):
@@ -448,8 +464,8 @@ class Assistant:
             ui.notify(reason, "error")  # type: ignore[attr-defined]
             return f"Refused to run this command. {reason}\nCommand: {command}"
         cwd = resolve_cwd(None if args.get("cwd") is None else str(args.get("cwd")), self.state.workspace)
-        if is_app_source(cwd):
-            return "That folder is part of NEXUS itself. Run the command in the project folder instead."
+        if is_app_source(cwd) or not in_write_sandbox(cwd, self.state.workspace):
+            return "That folder is outside the NEXUS workspace. Run the command in the project folder instead."
         timeout = _timeout(args.get("timeout"))
         if not ui.approve_command(command, cwd):  # type: ignore[attr-defined]
             ui.notify("Command was not run.", "warning")  # type: ignore[attr-defined]
@@ -457,6 +473,29 @@ class Assistant:
         result = redact(execute_command(command, cwd, timeout))
         ui.show_output("Command output", result)  # type: ignore[attr-defined]
         return result
+
+    def _preview(self, args: dict, ui: object) -> str:
+        from tools.preview import preview_status, start_preview, stop_preview
+
+        action = str(args.get("action") or "status").strip().lower()
+        if action == "stop":
+            message = stop_preview()
+            ui.notify(message, "tool")  # type: ignore[attr-defined]
+            return message
+        if action == "status":
+            return preview_status()
+        raw = str(args.get("path") or ".")
+        folder = resolve_user_path(raw, self.state.workspace)
+        if folder.is_file():
+            folder = folder.parent
+        try:
+            port = int(args.get("port") or 0)
+        except (TypeError, ValueError):
+            port = 0
+        port = 0 if port < 0 or port > 65535 else port
+        message = start_preview(folder, self.state.workspace, port)
+        ui.notify(message, "success" if message.startswith("http") else "warning")  # type: ignore[attr-defined]
+        return message if message.startswith("http") else message
 
     def _remember(self, args: dict, ui: object) -> str:
         if not self.state.settings.get("memory_enabled", True):
@@ -471,6 +510,15 @@ class Assistant:
         self.memory.add(key, value)
         ui.notify(f"Saved to memory: {key}", "success")  # type: ignore[attr-defined]
         return "Saved."
+
+
+def _preview_url(path: Path, workspace: Path) -> str:
+    if path.suffix.lower() not in {".html", ".htm"}:
+        return ""
+    from tools.preview import start_preview
+
+    url = start_preview(path.parent, workspace)
+    return url if url.startswith("http") else ""
 
 
 def _timeout(value: object) -> int:

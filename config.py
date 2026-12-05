@@ -280,6 +280,46 @@ def _dotenv_value(key: str) -> str:
     return ""
 
 
+def brain_config() -> dict[str, str]:
+    """One primary model. A cloud endpoint wins. A local OpenAI-compatible URL is the fallback."""
+    key = (_dotenv_value("NEXUS_API_KEY") or os.environ.get("NEXUS_API_KEY", "").strip())
+    if not key:
+        key = (_dotenv_value("GROQ_API_KEY") or os.environ.get("GROQ_API_KEY", "").strip())
+    cloud_url = (_dotenv_value("NEXUS_BASE_URL") or os.environ.get("NEXUS_BASE_URL", "")).strip().rstrip("/")
+    local_url = (_dotenv_value("NEXUS_LOCAL_BASE_URL") or os.environ.get("NEXUS_LOCAL_BASE_URL", "")).strip().rstrip("/")
+    model = (_dotenv_value("NEXUS_MODEL") or os.environ.get("NEXUS_MODEL", "")).strip()
+    if cloud_url or key:
+        if not model:
+            model = cloud_model_name(load_settings())
+        return {
+            "base_url": cloud_url or "https://api.groq.com/openai/v1",
+            "model": model,
+            "key": key,
+            "kind": "cloud",
+        }
+    if local_url:
+        local_model = (_dotenv_value("NEXUS_LOCAL_MODEL") or os.environ.get("NEXUS_LOCAL_MODEL", "")).strip()
+        return {
+            "base_url": local_url,
+            "model": local_model or "llama3.2",
+            "key": "",
+            "kind": "local",
+        }
+    return {"base_url": "", "model": "", "key": "", "kind": ""}
+
+
+def log_action(tool: str, detail: str) -> None:
+    """Append one redacted line about a tool. Failures to log do not stop the tool."""
+    try:
+        folder = data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        line = f"{datetime.now().isoformat(timespec='seconds')} {tool} {redact(detail)[:300]}\n"
+        with (folder / "agent.log").open("a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        return
+
+
 def get_api_key(settings: dict) -> str:
     """Read the key from .env or the process environment. Never from settings.json."""
     generic = _dotenv_value("NEXUS_API_KEY") or os.environ.get("NEXUS_API_KEY", "").strip()
