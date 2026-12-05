@@ -128,6 +128,9 @@ def project_followup(tool_text: str) -> str:
     lowered = tool_text.lower()
     if "declined" in lowered or "not changed" in lowered:
         return "I did not create it, because the file was not allowed. Ask again when you want it saved."
+    opened = re.search(r"Open:\s*(/made/\S+)", tool_text)
+    if opened:
+        return f"It's ready. Use it here:\n{opened.group(1)}"
     match = re.search(r"Wrote (.+?) \(", tool_text)
     if not match:
         return "That file was not created. Tell me the app or game again and I will try once more."
@@ -816,7 +819,7 @@ def _sections(title: str) -> list[tuple[str, str]]:
 def _site(title: str, _request: str) -> tuple[str, str, str]:
     sections = _sections(title)
     cards = "".join(
-        f'<article class="card"><h3>{_esc(name)}</h3><p>{_esc(note)}</p><button type="button" data-part="{_esc(name)}">Open</button></article>'
+        f'<article class="card"><h3>{_esc(name)}</h3><p class="more" hidden>{_esc(note)}</p><button type="button" data-part="{_esc(name)}">Open</button></article>'
         for name, note in sections
     )
     body = f"""
@@ -842,7 +845,12 @@ document.getElementById("state").textContent = "Ready";
 const picked = document.getElementById("picked");
 document.querySelectorAll("[data-part]").forEach((button) => {
   button.onclick = () => {
-    picked.textContent = "Open: " + button.getAttribute("data-part");
+    const more = button.parentElement.querySelector(".more");
+    const show = more.hidden;
+    document.querySelectorAll(".more").forEach((item) => { item.hidden = true; });
+    more.hidden = !show;
+    button.textContent = show ? "Close" : "Open";
+    picked.textContent = show ? "Open: " + button.getAttribute("data-part") : "Choose a part.";
   };
 });
 const notes = [];

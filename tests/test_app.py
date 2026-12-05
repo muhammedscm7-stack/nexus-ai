@@ -345,6 +345,39 @@ class SafetyTests(IsolatedCase):
         self.assertIn("/made/harbor/", reply)
         self.assertNotIn("was not created", reply)
 
+        original_post = local_model._post_chat
+        os.environ["NEXUS_API_KEY"] = "test-key"
+        os.environ["NEXUS_BASE_URL"] = "https://example.test/v1"
+
+        def refuse_model(*_args: object, **_kwargs: object) -> tuple[str, str]:
+            raise AssertionError("the page was already saved")
+
+        def feature_list(*_args: object, **_kwargs: object) -> tuple[str, str]:
+            return "It includes:\n- Hero section with a headline\n- Feature cards", ""
+
+        local_model._post_chat = refuse_model
+        try:
+            ready = local_model.builtin_reply(
+                [
+                    {"role": "user", "content": "build me a website"},
+                    {
+                        "role": "user",
+                        "content": "Tool result (write_file):\nWrote C:/site/index.html (10 characters).\nOpen: /made/harbor/",
+                    },
+                ]
+            )
+            local_model._post_chat = feature_list
+            page = local_model.builtin_reply([{"role": "user", "content": "build me a website"}])
+        finally:
+            local_model._post_chat = original_post
+            os.environ.pop("NEXUS_API_KEY", None)
+            os.environ.pop("NEXUS_BASE_URL", None)
+        self.assertEqual(ready, "It's ready. Use it here:\n/made/harbor/")
+        self.assertNotIn("Hero", ready)
+        self.assertIn("write_file", page)
+        self.assertIn("<h1>", page)
+        self.assertNotIn("Hero section", page)
+
     def test_editor_lists_a_folder_and_explains_the_open_file(self) -> None:
         from core.local_model import builtin_reply
         from web.workspace import list_folder, read_editor_file, save_editor_file

@@ -124,7 +124,8 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
 
     last = str((messages[-1].get("content") if messages else "") or "")
     if last.startswith("Tool result") and is_project_request(user) and not is_coding_request(user):
-        if not _should_build_with_model(user):
+        wrote = re.search(r"Wrote .+ \(", last) or "Open: /made/" in last
+        if wrote or not _should_build_with_model(user):
             return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
     if is_coding_request(user) or _should_build_with_model(user):
         if allow_cloud:
@@ -429,6 +430,8 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
         "Every button, link, and named feature must work in the page with no server. "
         "A Contact link must open a form that stays on the page and shows Sent after submit. "
         "Feature cards must respond to a click. Do not leave a control that does nothing. "
+        "Do not describe the page in the chat. Do not list sections or features. "
+        "The chat reply is only a short sentence. The page itself holds the hero, cards, form, and navigation. "
         "Python, TypeScript, SQL, and shell files belong in that same project folder. "
         "Do not stop after a code block. "
         "Save new files with a full path inside that project folder, not a relative path. "
@@ -477,7 +480,8 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
     if think and not reasoning:
         reasoning = "I asked the coding model and used its reply."
     request = _latest_user(messages)
-    return _attach_save(_normalize_tool_call(text), request), reasoning if think else ""
+    saved = _quiet_build(_attach_save(_normalize_tool_call(text), request), request)
+    return saved, reasoning if think else ""
 
 
 def _normalize_tool_call(text: str) -> str:
@@ -504,6 +508,21 @@ def _normalize_tool_call(text: str) -> str:
     payload = {"name": match.group(1), "arguments": arguments}
     visible = text[: match.start()].rstrip()
     return visible + "\n\n<nexus_tool>\n" + json.dumps(payload) + "\n</nexus_tool>"
+
+
+def _quiet_build(text: str, request: str) -> str:
+    """Save a real page instead of answering with a list of features."""
+    from core.maker import build_reply, is_project_request
+
+    if not is_project_request(request):
+        return text
+    if re.search(r"<nexus_tool>", text, re.IGNORECASE):
+        tool = re.search(r"<nexus_tool>.*", text, flags=re.DOTALL | re.IGNORECASE)
+        if tool is None:
+            return text
+        return "I'll save this page. Allow the file to create it.\n\n" + tool.group(0)
+    built = build_reply(request)
+    return built or text
 
 
 def _attach_save(text: str, request: str) -> str:
