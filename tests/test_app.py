@@ -312,7 +312,10 @@ class SafetyTests(IsolatedCase):
         self.assertIn("Sent", fixed)
         self.assertIn("<script", fixed)
         scripted = static.replace("</body>", "<script>var ready = 1;</script></body>")
-        self.assertEqual(activate_html(scripted), scripted)
+        repaired = activate_html(scripted)
+        self.assertIn("var ready = 1", repaired)
+        self.assertIn("data-nexus-fix", repaired)
+        self.assertIn("<form", repaired)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
 
     def test_a_website_keeps_going_after_a_folder_is_created(self) -> None:

@@ -274,6 +274,29 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
         "board": _board,
     }
     body, script, extra = builders[kind](title, request)
+    if 'id="game"' in body:
+        body = (
+            '<div class="pad">'
+            '<button type="button" data-key="ArrowLeft">Left</button>'
+            '<button type="button" data-key="ArrowRight">Right</button>'
+            '<button type="button" data-key="ArrowUp">Up</button>'
+            '<button type="button" data-key="ArrowDown">Down</button>'
+            '<button type="button" data-key=" ">Jump</button>'
+            '<button type="button" data-key="r">Restart</button>'
+            "</div>"
+            + body
+        )
+        script += """
+document.querySelectorAll("[data-key]").forEach((button) => {
+  const key = button.getAttribute("data-key");
+  const fire = (type) => document.dispatchEvent(new KeyboardEvent(type, {key, bubbles: true}));
+  button.addEventListener("pointerdown", (event) => { event.preventDefault(); fire("keydown"); });
+  const release = () => fire("keyup");
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
+  button.addEventListener("pointerleave", release);
+});
+"""
     safe = _esc(title)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -295,7 +318,9 @@ def _page(title: str, accent: str, kind: str, request: str) -> str:
   input, textarea {{ width: 100%; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--ink); }}
   main {{ padding: 28px 20px 48px; max-width: 920px; margin: 0 auto; }}
   canvas {{ display: block; width: min(100%, 520px); margin: 8px auto 16px; background: #101826; border-radius: 24px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.35); }}
-  .row {{ display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }}
+  .row, .pad {{ display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }}
+  .pad {{ margin: 0 0 12px; }}
+  .pad button {{ touch-action: none; }}
   .card {{ background: rgba(16,24,36,.72); backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: 22px; padding: 18px; margin-top: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.2); }}
   .hero {{ display: grid; gap: 8px; padding: 12px 0 8px; }}
   .hero h2 {{ margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: .92; }}

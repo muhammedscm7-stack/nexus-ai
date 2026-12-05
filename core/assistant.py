@@ -406,7 +406,7 @@ class Assistant:
         ui.notify(f"Wrote {path}", "success")  # type: ignore[attr-defined]
         preview = _preview_url(path, self.state.workspace)
         message = f"Wrote {path} ({len(content)} characters)."
-        link = _publish_html(path, content)
+        link = _publish_html(path, content if path.suffix.lower() in {".html", ".htm"} else "")
         if link:
             message += f"\nOpen: {link}"
         if preview:
@@ -525,22 +525,62 @@ class Assistant:
         return "Saved."
 
 
-def _publish_html(path: Path, content: str) -> str:
-    """Copy a built page to the address the chat can open."""
+_PAGE_FILES = {".html", ".htm", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _page_folder(path: Path) -> Path | None:
     from config import made_dir
     from core.maker import made_link
 
+    if made_link(str(path)):
+        return path.parent
+    slug = re.sub(r"[^a-z0-9]+", "-", path.parent.name.lower()).strip("-")[:40] or "site"
+    return made_dir() / slug
+
+
+def _copy_siblings(source: Path, dest: Path) -> None:
+    if not source.is_dir():
+        return
+    try:
+        children = list(source.iterdir())
+    except OSError:
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    for child in children:
+        if not child.is_file() or child.suffix.lower() not in _PAGE_FILES:
+            continue
+        if child.name.lower() == "index.html":
+            continue
+        target = dest / child.name
+        try:
+            if target.resolve() == child.resolve():
+                continue
+            target.write_bytes(child.read_bytes())
+        except OSError:
+            continue
+
+
+def _publish_html(path: Path, content: str) -> str:
+    """Copy a built page, and the files it uses, to the address the chat can open."""
+    from core.maker import made_link
+
     if path.suffix.lower() not in {".html", ".htm"}:
-        return ""
+        folder = _page_folder(path)
+        if folder is None or not (path.parent / "index.html").is_file():
+            return ""
+        _copy_siblings(path.parent, folder)
+        return made_link(str(folder / "index.html")) or ""
     current = made_link(str(path))
     if current:
+        _copy_siblings(path.parent, path.parent)
         return current
-    slug = re.sub(r"[^a-z0-9]+", "-", path.parent.name.lower()).strip("-")[:40] or "site"
-    folder = made_dir() / slug
+    folder = _page_folder(path)
+    if folder is None:
+        return ""
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / "index.html"
-    target.write_text(content, encoding="utf-8", newline="\n")
-    return made_link(str(target)) or ""
+    (folder / "index.html").write_text(content, encoding="utf-8", newline="\n")
+    _copy_siblings(path.parent, folder)
+    return made_link(str(folder / "index.html")) or ""
 
 
 def _preview_url(path: Path, workspace: Path) -> str:
