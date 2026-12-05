@@ -429,6 +429,7 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
         "Read a file before you edit it. Change one file at a time. "
         "For a new program, create a new folder inside that project folder. "
         "When the user asks you to build, make, create, fix, or change a program or website, save the files with tools. "
+        "If the folder or file does not exist yet, create it. A missing path is not a reason to stop. "
         "A website needs index.html and can include CSS and JavaScript in the same folder. "
         "Every button, link, and named feature must work in the page with no server. "
         "A Contact link must open a form that stays on the page and shows Sent after submit. "

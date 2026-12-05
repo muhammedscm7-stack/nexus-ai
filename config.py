@@ -54,16 +54,27 @@ def saved_dir() -> Path:
 
 def made_dir() -> Path:
     """Pages NEXUS builds and serves in the browser."""
-    return app_home() / "made"
+    folder = app_home() / "made"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def projects_dir() -> Path:
     """Folder where NEXUS saves programs it builds or edits."""
     home = Path.home()
+    folder = app_home() / "projects"
     for desktop in (home / "Desktop", home / "OneDrive" / "Desktop"):
         if desktop.is_dir():
-            return desktop / "NEXUS"
-    return app_home() / "projects"
+            folder = desktop / "NEXUS"
+            break
+    else:
+        try:
+            folder.resolve().relative_to(ROOT.resolve())
+            folder = home / "nexus-projects"
+        except (OSError, ValueError):
+            pass
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def env_path() -> Path:

@@ -318,6 +318,17 @@ class SafetyTests(IsolatedCase):
         self.assertIn("<form", repaired)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
         self.assertIsNone(build_reply("write a poem about the ocean", self.home))
+        from config import made_dir
+        from core.assistant import _missing_path_excuse
+
+        self.assertTrue(_missing_path_excuse("This path was not found."))
+        assistant, ui, _provider = self.assistant(["This path was not found.", "It's ready."], write="yes")
+        created = assistant._list({"path": "new-site"}, ui)
+        self.assertTrue((self.workspace / "new-site").is_dir())
+        self.assertIn("write_file", created)
+        assistant.respond("build me a website", ui)
+        self.assertTrue(any(made_dir().glob("*/index.html")))
+        self.assertNotIn("path was not found", ui.finished[-1].lower())
         self.assertIsNotNone(build_reply("make a school dashboard", self.home))
 
     def test_a_website_keeps_going_after_a_folder_is_created(self) -> None:

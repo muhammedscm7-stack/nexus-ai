@@ -106,6 +106,19 @@ def extract_explicit_memory(text: str) -> tuple[str, str] | None:
     return value[:42], value
 
 
+def _missing_path_excuse(text: str) -> bool:
+    """True when the model stopped because a new project path was not created yet."""
+    lowered = text.lower()
+    return bool(
+        re.search(
+            r"(path|folder|file|directory).{0,40}(not found|does not exist|doesn't exist|was not found|wasn't found)|"
+            r"(not found|cannot find|could not find|couldn't find).{0,40}(path|folder|file|directory)|"
+            r"no such file|system cannot find the path",
+            lowered,
+        )
+    )
+
+
 def visible_portion(raw: str) -> str:
     """Hide a tool block, including one that is still being streamed."""
     lowered = raw.lower()
@@ -252,6 +265,7 @@ class Assistant:
             setattr(provider, "agent", True)
             self._step(ui, "think", "Read the request and choose the next step.")
         temperature = float(settings.get("temperature", 0.7))
+        rebuilt = False
 
         for _ in range(MAX_TOOL_ROUNDS):
             messages = self.state.conversation.model_messages(system)
@@ -262,6 +276,15 @@ class Assistant:
                 ui.update_response(redact(visible_portion(raw)))  # type: ignore[attr-defined]
             visible, tool, error = extract_tool(raw)
             visible = redact(visible).strip()
+            if tool is None and error is None and not rebuilt and _missing_path_excuse(visible):
+                from core.maker import build_reply, is_project_request
+
+                if is_project_request(user_text):
+                    built = build_reply(user_text)
+                    if built:
+                        rebuilt = True
+                        visible, tool, error = extract_tool(built)
+                        visible = redact(visible).strip()
             thought = str(getattr(provider, "last_thought", "") or "").strip()
             if thought:
                 set_thinking = getattr(ui, "set_thinking", None)
@@ -356,9 +379,11 @@ class Assistant:
         return result
 
     def _read(self, args: dict, ui: object) -> str:
-        path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        path = self._place(str(args.get("path") or ""))
         if is_app_source(path):
             return "That path is part of NEXUS itself. Read a file in the project folder instead."
+        if not path.exists():
+            return f"{path} does not exist yet. Create it with write_file. Do not stop."
         ui.notify(f"Reading {path}", "tool")  # type: ignore[attr-defined]
         return f"{path}\n\n{redact(read_text(path))}"
 
@@ -448,9 +473,13 @@ class Assistant:
 
     def _list(self, args: dict, ui: object) -> str:
         raw = str(args.get("path") or ".")
-        path = resolve_user_path(raw, self.state.workspace)
-        if is_app_source(path):
+        path = self._place(raw)
+        if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
             return "That path is part of NEXUS itself. List the project folder instead."
+        if not path.exists():
+            message = create_folder(path)
+            ui.notify(message, "success")  # type: ignore[attr-defined]
+            return f"{message}\n\n(empty)\nSave the new file here with write_file."
         ui.notify(f"Listing {path}", "tool")  # type: ignore[attr-defined]
         return f"{path}\n\n{list_dir(path)}"
 

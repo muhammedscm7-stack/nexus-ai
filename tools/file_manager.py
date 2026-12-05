@@ -119,11 +119,19 @@ def is_app_source(path: Path) -> bool:
         resolved.relative_to(ROOT.resolve())
     except ValueError:
         return False
+    for allowed in (made_dir(),):
+        try:
+            resolved.relative_to(allowed.resolve())
+            return False
+        except ValueError:
+            continue
+    from config import projects_dir
+
     try:
-        resolved.relative_to(made_dir().resolve())
-    except ValueError:
+        resolved.relative_to(projects_dir().resolve())
+        return False
+    except (OSError, ValueError):
         return True
-    return False
 
 
 def resolve_user_path(raw: str, workspace: Path) -> Path:
