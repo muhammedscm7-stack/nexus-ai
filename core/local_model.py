@@ -122,7 +122,8 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
 
     last = str((messages[-1].get("content") if messages else "") or "")
     if last.startswith("Tool result") and is_project_request(user) and not is_coding_request(user):
-        return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
+        if not _should_build_with_model(user):
+            return project_followup(last), _note(think, "A file was just handled, so I'll say what happened next.")
     if is_coding_request(user) or _should_build_with_model(user):
         if allow_cloud:
             coded, thought = _coding_answer(messages, think=think, agent=True)
@@ -428,6 +429,8 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
         "Feature cards must respond to a click. Do not leave a control that does nothing. "
         "Python, TypeScript, SQL, and shell files belong in that same project folder. "
         "Do not stop after a code block. "
+        "Save new files with a full path inside that project folder, not a relative path. "
+        "If a tool result includes an Open link that starts with /made/, put that exact link in the reply. "
         "If a tool result includes a Preview URL, put that exact URL in the reply. "
         "If a tool result says the file was written, tell the user the path and stop. "
         "If the user only wants an explanation, reply in prose and do not save a file. "

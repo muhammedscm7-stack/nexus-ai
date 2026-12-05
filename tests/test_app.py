@@ -315,6 +315,31 @@ class SafetyTests(IsolatedCase):
         self.assertEqual(activate_html(scripted), scripted)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
 
+    def test_a_website_keeps_going_after_a_folder_is_created(self) -> None:
+        from core import local_model
+
+        os.environ["NEXUS_API_KEY"] = "test-key"
+        os.environ["NEXUS_BASE_URL"] = "https://example.test/v1"
+        original = local_model._coding_answer
+
+        def fake_answer(*_args: object, **_kwargs: object) -> tuple[str, str]:
+            return "Open it here:\n/made/harbor/", ""
+
+        local_model._coding_answer = fake_answer
+        try:
+            reply = local_model.builtin_reply(
+                [
+                    {"role": "user", "content": "build me a website"},
+                    {"role": "user", "content": "Tool result (create_folder):\nCreated folder: site"},
+                ]
+            )
+        finally:
+            local_model._coding_answer = original
+            os.environ.pop("NEXUS_API_KEY", None)
+            os.environ.pop("NEXUS_BASE_URL", None)
+        self.assertIn("/made/harbor/", reply)
+        self.assertNotIn("was not created", reply)
+
     def test_editor_lists_a_folder_and_explains_the_open_file(self) -> None:
         from core.local_model import builtin_reply
         from web.workspace import list_folder, read_editor_file, save_editor_file

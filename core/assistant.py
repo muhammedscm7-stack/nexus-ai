@@ -362,8 +362,18 @@ class Assistant:
         ui.notify(f"Reading {path}", "tool")  # type: ignore[attr-defined]
         return f"{path}\n\n{redact(read_text(path))}"
 
+    def _place(self, raw: str) -> Path:
+        """Keep new project files out of the NEXUS program itself."""
+        path = resolve_user_path(raw, self.state.workspace)
+        relative = Path(raw.strip().strip('"').strip("'"))
+        if is_app_source(path) and not relative.is_absolute():
+            from config import projects_dir
+
+            path = (projects_dir() / relative).resolve()
+        return path
+
     def _write(self, args: dict, ui: object) -> str:
-        path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        path = self._place(str(args.get("path") or ""))
         content = args.get("content")
         if not isinstance(content, str):
             return "Missing file content."
@@ -396,12 +406,15 @@ class Assistant:
         ui.notify(f"Wrote {path}", "success")  # type: ignore[attr-defined]
         preview = _preview_url(path, self.state.workspace)
         message = f"Wrote {path} ({len(content)} characters)."
+        link = _publish_html(path, content)
+        if link:
+            message += f"\nOpen: {link}"
         if preview:
             message += f"\nPreview: {preview}"
         return message
 
     def _edit(self, args: dict, ui: object) -> str:
-        path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        path = self._place(str(args.get("path") or ""))
         if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
             return "That path is outside the NEXUS workspace. Edit a file in the project folder instead."
         original = read_text(path, limit=200_000, allow_truncate=False)
@@ -426,7 +439,7 @@ class Assistant:
         return f"Updated {path}."
 
     def _mkdir(self, args: dict, ui: object) -> str:
-        path = resolve_user_path(str(args.get("path") or ""), self.state.workspace)
+        path = self._place(str(args.get("path") or ""))
         if is_app_source(path) or not in_write_sandbox(path, self.state.workspace):
             return "That path is outside the NEXUS workspace. Create the folder in the project folder instead."
         message = create_folder(path)
@@ -510,6 +523,24 @@ class Assistant:
         self.memory.add(key, value)
         ui.notify(f"Saved to memory: {key}", "success")  # type: ignore[attr-defined]
         return "Saved."
+
+
+def _publish_html(path: Path, content: str) -> str:
+    """Copy a built page to the address the chat can open."""
+    from config import made_dir
+    from core.maker import made_link
+
+    if path.suffix.lower() not in {".html", ".htm"}:
+        return ""
+    current = made_link(str(path))
+    if current:
+        return current
+    slug = re.sub(r"[^a-z0-9]+", "-", path.parent.name.lower()).strip("-")[:40] or "site"
+    folder = made_dir() / slug
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "index.html"
+    target.write_text(content, encoding="utf-8", newline="\n")
+    return made_link(str(target)) or ""
 
 
 def _preview_url(path: Path, workspace: Path) -> str:

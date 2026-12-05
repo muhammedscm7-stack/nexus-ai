@@ -33,6 +33,7 @@ _TYPOS = {
     "appication": "application",
     "websit": "website",
     "webstie": "website",
+    "webiste": "website",
     "shool": "school",
     "schol": "school",
     "dashbaord": "dashboard",
