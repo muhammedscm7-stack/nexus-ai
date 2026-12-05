@@ -841,6 +841,8 @@ class ProviderTests(unittest.TestCase):
         self.assertFalse(is_coding_request("make a food poster"))
         self.assertTrue(is_coding_request("build an application"))
         self.assertTrue(is_coding_request("fix the bug in this game"))
+        self.assertTrue(is_coding_request("change the button color"))
+        self.assertFalse(is_coding_request("what is a dog"))
         self.assertTrue(is_app_source(ROOT / "core" / "local_model.py"))
         self.assertFalse(is_app_source(Path(tempfile.gettempdir()) / "notes.txt"))
         offline = answer_question([{"role": "user", "content": "build an application"}], allow_cloud=False)

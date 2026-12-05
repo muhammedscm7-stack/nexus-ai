@@ -29,7 +29,7 @@ from tools.file_manager import (
     write_text,
 )
 
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 8
 
 STYLE_HINTS = {
     "concise": "Be concise. Use short paragraphs and get to the answer quickly.",
@@ -204,11 +204,11 @@ class Assistant:
             memory = "Memory is disabled. Do not try to save memories."
             related = ""
         parts = [
-            "You are NEXUS, a premium AI assistant that lives in the user's terminal.",
-            "You answer general questions, explain hard topics in simple language, solve math with the steps shown, and help with schoolwork so the user understands the work.",
-            "You write and summarize documents, translate languages, generate ideas, and hold a natural conversation. Follow-up questions refer to the current session.",
-            "You explain programming concepts and can write, debug, improve, and review code. Put code in fenced blocks with a language tag so the terminal can highlight it.",
-            "You can create complete projects when asked, using the file tools and waiting for confirmation.",
+            "You are NEXUS, a capable assistant.",
+            "Understand the request, do the work, then answer. Answer any ordinary question completely: facts, schoolwork, explanations, writing, translation, math, and code.",
+            "For schoolwork, show the steps so the person understands. Follow-up questions refer to this conversation.",
+            "When the user wants something built, changed, or saved, use a tool and finish. Do not stop after describing it.",
+            "Put code in fenced blocks with a language tag.",
             style,
             f"Today is {now}.",
             f"Workspace folder for relative paths: {self.state.workspace}",

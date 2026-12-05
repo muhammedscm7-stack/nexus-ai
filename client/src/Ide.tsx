@@ -183,7 +183,7 @@ export function Ide({ onSignOut }: { onSignOut: () => void }) {
   const [waiting, setWaiting] = useState(false);
   const [thinkingNow, setThinkingNow] = useState(false);
   const [think, setThink] = useState(() => localStorage.getItem("nexus-think") === "1");
-  const [agent, setAgent] = useState(() => localStorage.getItem("nexus-agent") === "1");
+  const [agent, setAgent] = useState(() => localStorage.getItem("nexus-agent") !== "0");
   const [thoughts, setThoughts] = useState<Record<number, string>>({});
   const [photo, setPhoto] = useState("");
   const [photoError, setPhotoError] = useState("");

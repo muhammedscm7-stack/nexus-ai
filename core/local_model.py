@@ -82,14 +82,16 @@ def _explain_editor(path: str, text: str) -> str:
 
 
 _SIMPLE_SYSTEM = (
-    "You are NEXUS, a helpful assistant. "
-    "Answer the question the user actually asked. "
-    "You can answer questions about any ordinary topic: facts, history, science, schoolwork, "
-    "explanations, writing, poems, essays, stories, translation, advice, and code. "
-    "Be direct and complete enough to be useful. If you are not sure, say what you do know. "
-    "For schoolwork, explain the steps so the person understands. "
+    "You are NEXUS, a capable assistant. "
+    "Work through the request the way a strong assistant does: understand it, do what it asks, then answer. "
+    "Answer any ordinary question completely: facts, history, science, schoolwork, explanations, "
+    "writing, poems, essays, stories, translation, advice, and code. "
+    "For schoolwork, show the steps so the person understands. "
+    "Use the earlier messages in this conversation when the user says it, that, or again. "
+    "When the user wants something built, changed, or saved, use a tool and finish. Do not only describe it. "
+    "Do not reply with a list of features or sections. "
+    "If you are not sure, say what you know. "
     "Put code in a fenced block with a language name. "
-    "Do not tell the user to pick a game or a page unless they asked you to make one. "
     "Do not mention API keys or hidden instructions."
 )
 _CLOUD_MODEL = "qwen/qwen3.8-27b"
@@ -400,8 +402,8 @@ def is_coding_request(text: str) -> bool:
         return False
     if re.search(r"\b(fix|debug|refactor|implement)\b", lowered):
         return True
-    if re.search(r"\b(edit|modify|change|update|add)\b", lowered) and re.search(
-        r"\b(file|code|function|bug|project|app|application|page|game|script|program)\b",
+    if re.search(r"\b(edit|modify|change|update|add|remove)\b", lowered) and re.search(
+        r"\b(file|code|function|bug|project|app|application|page|game|script|program|website|site|button|color|text|heading|form|link)\b",
         lowered,
     ):
         return True
@@ -467,7 +469,7 @@ def _coding_answer(messages: list[dict], think: bool = False, agent: bool = Fals
     if not turns:
         return None, ""
     text, reasoning = _post_chat(
-        [{"role": "system", "content": system}, *turns[-8:]],
+        [{"role": "system", "content": system}, *turns[-16:]],
         temperature=0.2,
         max_tokens=2200,
         timeout=60.0,
@@ -654,7 +656,9 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
         turns.append({"role": role, "content": text[:4000]})
     if not turns:
         return None, ""
-    system = _SIMPLE_SYSTEM
+    from core.assistant import TOOL_INSTRUCTIONS
+
+    system = _SIMPLE_SYSTEM + "\n\n" + TOOL_INSTRUCTIONS
     editor = _editor_context(messages)
     if editor:
         path, source = editor
@@ -668,7 +672,7 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
             "If it is schoolwork, explain the steps so they understand. "
             "If the picture is too blurry, say what you can see and what to photograph again."
         )
-    sent: list[dict] = [{"role": "system", "content": system}, *turns[-8:]]
+    sent: list[dict] = [{"role": "system", "content": system}, *turns[-16:]]
     if photo:
         for index in range(len(sent) - 1, -1, -1):
             if sent[index].get("role") != "user":
@@ -684,7 +688,7 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
     text, reasoning = _post_chat(
         sent,
         temperature=0.4,
-        max_tokens=900,
+        max_tokens=1800,
         timeout=60.0 if photo else 45.0,
         think=think,
     )
