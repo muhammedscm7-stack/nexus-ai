@@ -81,22 +81,21 @@ def _normalize(text: str) -> str:
 
 
 def is_project_request(text: str) -> bool:
+    """True when the user wants a page, game, or app, not a written answer."""
     cleaned = _normalize(text)
     code_only = re.search(r"\b(function|factorial|fibonacci|fizz|palindrome|script)\b", cleaned, re.IGNORECASE)
     if code_only and not _NOUN.search(cleaned):
         return False
     if _QUESTION.search(cleaned) and not _VERB.search(cleaned):
         return False
+    kind = _kind(cleaned)
+    if kind != "board" and (_VERB.search(cleaned) or _ASKING.search(cleaned)):
+        return True
     if _VERB.search(cleaned) and _NOUN.search(cleaned):
         return True
     if _NOUN.search(cleaned) and _ASKING.search(cleaned):
         return True
-    words = [
-        word
-        for word in re.findall(r"[A-Za-z0-9]+", _title(cleaned))
-        if word.lower() not in {"it", "this", "that", "something"}
-    ]
-    return bool(_VERB.search(cleaned) and words and not _QUESTION.search(cleaned))
+    return bool(_VERB.search(cleaned) and re.search(r"\b(something|anything)\b", cleaned, re.IGNORECASE))
 
 
 def build_reply(text: str, home: Path | None = None) -> str | None:

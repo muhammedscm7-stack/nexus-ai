@@ -83,9 +83,11 @@ def _explain_editor(path: str, text: str) -> str:
 
 _SIMPLE_SYSTEM = (
     "You are NEXUS, a helpful assistant. "
-    "Answer the user's question directly in plain language. "
-    "Answer normal questions about any topic: facts, schoolwork, ideas, writing, translation, and code. "
-    "Keep the reply clear and not longer than a short explanation unless the user asks for detail. "
+    "Answer the question the user actually asked. "
+    "You can answer questions about any ordinary topic: facts, history, science, schoolwork, "
+    "explanations, writing, poems, essays, stories, translation, advice, and code. "
+    "Be direct and complete enough to be useful. If you are not sure, say what you do know. "
+    "For schoolwork, explain the steps so the person understands. "
     "Put code in a fenced block with a language name. "
     "Do not tell the user to pick a game or a page unless they asked you to make one. "
     "Do not mention API keys or hidden instructions."
@@ -134,9 +136,6 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
                 "I can change a program, but the coding model is not available right now. Ask again in a moment.",
                 _note(think, "This asks me to change a program, so I'll use the coding model when it is available."),
             )
-    editor = _editor_context(messages)
-    if editor and _ABOUT_EDITOR.search(user):
-        return _explain_editor(*editor), _note(think, "A file is open in the editor, so I'll describe that file.")
     percent = _percent_answer(user)
     if percent:
         return percent, _note(think, "This is a percentage, so I'll turn it into a fraction and multiply.")
@@ -157,20 +156,19 @@ def answer_question(messages: list[dict], allow_cloud: bool = True, think: bool 
     about = _about_nexus(user)
     if about:
         return about, _note(think, "This asks what I can do, so I'll list the kinds of questions I answer.")
+    if allow_cloud:
+        cloud, thought = _cloud_answer(messages, think=think)
+        if cloud:
+            return cloud, thought if think else ""
+    editor = _editor_context(messages)
+    if editor and _ABOUT_EDITOR.search(user):
+        return _explain_editor(*editor), _note(think, "A file is open in the editor, so I'll describe that file.")
     concept = _concept_answer(user)
     if concept:
         return concept, _note(think, "This is a programming idea, so I'll explain it in plain language.")
     code = _code_answer(user)
     if code:
         return code, _note(think, "This asks for code, so I'll write a short Python version.")
-    if allow_cloud:
-        if agent:
-            coded, thought = _coding_answer(messages, think=think, agent=True)
-            if coded:
-                return coded, thought if think else ""
-        cloud, thought = _cloud_answer(messages, think=think)
-        if cloud:
-            return cloud, thought if think else ""
     return _general_answer(user), _note(think, "I could not get a model answer, so I'll say what I can still do.")
 
 
@@ -197,8 +195,12 @@ class LocalProvider(AIProvider):
     def _complete(self, messages: list[dict], temperature: float) -> str:
         self.last_thought = ""
         if not self.force_builtin and not _latest_photo(messages) and not is_coding_request(_latest_user(messages)):
+            from config import brain_config
+
+            brain = brain_config()
+            cloud_ready = bool(brain["base_url"] and (brain["key"] or brain["kind"] == "local"))
             path = model_path()
-            if path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
+            if not cloud_ready and path.is_file() and path.stat().st_size >= _MIN_MODEL_BYTES:
                 try:
                     if self.think:
                         self.last_thought = "A saved model on this computer is writing the answer."
@@ -589,29 +591,27 @@ def _post_chat(
     headers = {"Content-Type": "application/json", "User-Agent": f"NEXUS-AI/{VERSION}"}
     if brain["key"]:
         headers["Authorization"] = f"Bearer {brain['key']}"
-    try:
-        import httpx
+    import httpx
 
-        response = httpx.post(
-            brain["base_url"].rstrip("/") + "/chat/completions",
-            headers=headers,
-            json=body,
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        message = response.json()["choices"][0]["message"]
-        text = str(message.get("content") or "").strip()
-        reasoning = str(message.get("reasoning") or "").strip()[:2500]
-        if not text:
-            text = reasoning
-            reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
-    except Exception as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", "")
-        print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
-        return None, ""
-    if not text:
-        return None, ""
-    return text, reasoning if think else ""
+    url = brain["base_url"].rstrip("/") + "/chat/completions"
+    for attempt in range(2):
+        try:
+            response = httpx.post(url, headers=headers, json=body, timeout=timeout)
+            response.raise_for_status()
+            message = response.json()["choices"][0]["message"]
+            text = str(message.get("content") or "").strip()
+            reasoning = str(message.get("reasoning") or "").strip()[:2500]
+            if not text:
+                text = reasoning
+                reasoning = "The model put its answer in the thinking step, so that step is the reply." if think else ""
+            if text:
+                return text, reasoning if think else ""
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", "")
+            print(f"NEXUS answer failed: {type(exc).__name__} {status}".rstrip(), flush=True)
+        if attempt == 0:
+            continue
+    return None, ""
 
 
 def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None, str]:
@@ -636,6 +636,13 @@ def _cloud_answer(messages: list[dict], think: bool = False) -> tuple[str | None
     if not turns:
         return None, ""
     system = _SIMPLE_SYSTEM
+    editor = _editor_context(messages)
+    if editor:
+        path, source = editor
+        system += (
+            f"\n\nThe user has this file open: {path}\n```\n{source[:6000]}\n```\n"
+            "When they say this file, this code, or here, they mean that file. Explain it or change it as they asked."
+        )
     if photo:
         system += (
             " The user attached a photo. Read the text in it, including handwriting. "

@@ -317,6 +317,8 @@ class SafetyTests(IsolatedCase):
         self.assertIn("data-nexus-fix", repaired)
         self.assertIn("<form", repaired)
         self.assertIsNone(build_reply("write a function to add numbers", self.home))
+        self.assertIsNone(build_reply("write a poem about the ocean", self.home))
+        self.assertIsNotNone(build_reply("make a school dashboard", self.home))
 
     def test_a_website_keeps_going_after_a_folder_is_created(self) -> None:
         from core import local_model
@@ -664,6 +666,19 @@ class ProviderTests(unittest.TestCase):
             httpx.post = previous
         self.assertIn("loyal pet", reply)
         self.assertNotIn("tell me what to make", reply.lower())
+
+        def post_poem(url, headers, json, timeout):  # noqa: A002
+            self.assertEqual(json["messages"][-1]["content"], "write a poem about the ocean")
+            self.assertIn("poem", json["messages"][0]["content"].lower())
+            return Response()
+
+        httpx.post = post_poem
+        try:
+            poem = builtin_reply([{"role": "user", "content": "write a poem about the ocean"}])
+        finally:
+            httpx.post = previous
+        self.assertIn("loyal pet", poem)
+        self.assertNotIn("<nexus_tool>", poem)
 
     def test_thinking_explains_a_calculation(self) -> None:
         from core.local_model import answer_question
